@@ -1,0 +1,163 @@
+mod ai_client;
+mod context_menu;
+mod disk_analyzer;
+mod fs_ops;
+mod models;
+mod persistence;
+mod search;
+mod shell;
+mod system_updater;
+mod watcher;
+
+use ai_client::AiManager;
+use disk_analyzer::DiskAnalyzerManager;
+use fs_ops::FolderSizeManager;
+use search::SearchManager;
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager, WindowEvent,
+};
+use watcher::WatcherManager;
+
+fn show_and_focus_main(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+#[tauri::command]
+fn hide_to_tray(window: tauri::Window) {
+    let _ = window.hide();
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(WatcherManager::new())
+        .manage(SearchManager::new())
+        .manage(DiskAnalyzerManager::new())
+        .manage(FolderSizeManager::new())
+        .manage(AiManager::new())
+        .setup(|app| {
+            let show_i = MenuItem::with_id(app, "show", "Hiện XExplorer", true, None::<&str>)?;
+            let disk_i = MenuItem::with_id(
+                app,
+                "disk_analyzer",
+                "Phân tích dung lượng Ổ C",
+                true,
+                None::<&str>,
+            )?;
+            let updater_i = MenuItem::with_id(
+                app,
+                "updater",
+                "Kiểm tra cập nhật App & Driver",
+                true,
+                None::<&str>,
+            )?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Thoát hoàn toàn", true, None::<&str>)?;
+
+            let menu = Menu::with_items(app, &[&show_i, &disk_i, &updater_i, &sep, &quit_i])?;
+
+            let mut builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("XExplorer")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => show_and_focus_main(app),
+                    "disk_analyzer" => {
+                        show_and_focus_main(app);
+                        let _ = app.emit("tray-action", "disk_analyzer");
+                    }
+                    "updater" => {
+                        show_and_focus_main(app);
+                        let _ = app.emit("tray-action", "updater");
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(win) = app.get_webview_window("main") {
+                            if win.is_visible().unwrap_or(false) {
+                                let _ = win.hide();
+                            } else {
+                                show_and_focus_main(app);
+                            }
+                        }
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                builder = builder.icon(icon);
+            }
+
+            builder.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            fs_ops::list_directory,
+            fs_ops::get_drives,
+            fs_ops::get_quick_access,
+            fs_ops::copy_items,
+            fs_ops::move_items,
+            fs_ops::rename_item,
+            fs_ops::create_folder,
+            fs_ops::create_file,
+            fs_ops::delete_to_trash,
+            fs_ops::delete_permanent,
+            fs_ops::read_file_preview,
+            fs_ops::get_folder_stats,
+            fs_ops::calculate_folder_sizes,
+            fs_ops::cancel_folder_sizes,
+            shell::open_path,
+            shell::open_in_terminal,
+            shell::reveal_in_explorer,
+            shell::show_properties,
+            context_menu::show_shell_context_menu,
+            context_menu::show_background_context_menu,
+            watcher::sync_watched_paths,
+            search::start_deep_search,
+            search::cancel_deep_search,
+            disk_analyzer::scan_c_cleanup_suggestions,
+            disk_analyzer::start_disk_analysis,
+            disk_analyzer::cancel_disk_analysis,
+            disk_analyzer::cleanup_disk_items,
+            system_updater::check_app_updates,
+            system_updater::upgrade_apps,
+            system_updater::check_driver_updates,
+            system_updater::open_windows_update_settings,
+            system_updater::open_device_manager,
+            ai_client::ai_list_models,
+            ai_client::ai_test_connection,
+            ai_client::ai_chat_stream,
+            ai_client::ai_cancel_stream,
+            ai_client::ai_natural_filter,
+            ai_client::ai_compare_files,
+            ai_client::ai_advise_disk_item,
+            hide_to_tray,
+            persistence::load_app_data,
+            persistence::save_app_data,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running XExplorer");
+}

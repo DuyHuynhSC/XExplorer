@@ -1,0 +1,209 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Bookmark,
+  Download,
+  FileText,
+  HardDrive,
+  Home,
+  Image,
+  Monitor,
+  Music,
+  PieChart,
+  Video,
+} from 'lucide-react';
+import { isTauri, tauriApi } from '../../services/tauriApi';
+import { useExplorerStore } from '../../store/useExplorerStore';
+import type { DriveInfo, QuickAccessItem } from '../../types/explorer';
+import { formatBytes } from '../../utils/format';
+import { findPane } from '../../utils/layoutTree';
+
+function renderQuickIcon(icon: string) {
+  switch (icon) {
+    case 'home':
+      return <Home className="w-3.5 h-3.5 text-[var(--accent)]" />;
+    case 'monitor':
+      return <Monitor className="w-3.5 h-3.5 text-sky-400" />;
+    case 'download':
+      return <Download className="w-3.5 h-3.5 text-emerald-400" />;
+    case 'file-text':
+      return <FileText className="w-3.5 h-3.5 text-amber-400" />;
+    case 'image':
+      return <Image className="w-3.5 h-3.5 text-purple-400" />;
+    case 'video':
+      return <Video className="w-3.5 h-3.5 text-rose-400" />;
+    case 'music':
+      return <Music className="w-3.5 h-3.5 text-pink-400" />;
+    default:
+      return <Home className="w-3.5 h-3.5" />;
+  }
+}
+
+export const Sidebar: React.FC = () => {
+  const {
+    layoutTree,
+    activePaneId,
+    navigateTab,
+    openTab,
+    workspaces,
+    activeWorkspaceId,
+    loadWorkspace,
+    openDiskAnalyzer,
+  } = useExplorerStore();
+
+  const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
+  const [drives, setDrives] = useState<DriveInfo[]>([]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    tauriApi.getQuickAccess().then(setQuickAccess).catch(() => {});
+    tauriApi.getDrives().then(setDrives).catch(() => {});
+  }, []);
+
+  const activePane = findPane(layoutTree, activePaneId);
+  const activeTab = activePane?.tabs.find((t) => t.id === activePane.activeTabId);
+
+  const handleNavigate = (path: string, e: React.MouseEvent) => {
+    if (!activePane || !activeTab) return;
+    if (e.ctrlKey || e.button === 1) {
+      openTab(activePane.id, path);
+    } else {
+      navigateTab(activePane.id, activeTab.id, path);
+    }
+  };
+
+  return (
+    <aside
+      className="w-52 shrink-0 border-r overflow-y-auto flex flex-col gap-4 py-2.5 px-2 select-none"
+      style={{
+        backgroundColor: 'var(--bg-surface)',
+        borderColor: 'var(--border-subtle)',
+      }}
+    >
+      {/* Quick Access */}
+      <div>
+        <div className="px-2 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          Quick Access
+        </div>
+        <div className="space-y-0.5">
+          {quickAccess.map((item) => {
+            const isActive = activeTab?.path.toLowerCase() === item.path.toLowerCase();
+            return (
+              <button
+                key={item.path}
+                type="button"
+                onClick={(e) => handleNavigate(item.path, e)}
+                onMouseDown={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    handleNavigate(item.path, e);
+                  }
+                }}
+                title={item.path}
+                className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs cursor-pointer transition-colors duration-150 ${
+                  isActive
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {renderQuickIcon(item.icon)}
+                <span className="truncate">{item.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Drives */}
+      <div>
+        <div className="px-2 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          Ổ đĩa (Drives)
+        </div>
+        <div className="space-y-1">
+          {drives.map((drive) => {
+            const used = Math.max(0, drive.total_bytes - drive.available_bytes);
+            const pct = drive.total_bytes > 0 ? Math.round((used / drive.total_bytes) * 100) : 0;
+            const isActive =
+              activeTab?.path.toLowerCase() === drive.mount_point.toLowerCase();
+            return (
+              <button
+                key={drive.mount_point}
+                type="button"
+                onClick={(e) => handleNavigate(drive.mount_point, e)}
+                title={`${drive.name} — Còn trống ${formatBytes(drive.available_bytes)} / ${formatBytes(drive.total_bytes)}`}
+                className={`w-full text-left px-2 py-1.5 rounded cursor-pointer transition-colors duration-150 ${
+                  isActive
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1 text-xs font-medium">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <HardDrive className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
+                    <span className="truncate">{drive.name}</span>
+                  </div>
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openDiskAnalyzer(drive.mount_point);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.stopPropagation();
+                        openDiskAnalyzer(drive.mount_point);
+                      }
+                    }}
+                    title={`Phân tích dung lượng ${drive.mount_point}`}
+                    className="p-0.5 rounded hover:bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--accent-cta)] shrink-0"
+                  >
+                    <PieChart className="w-3 h-3" />
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${pct}%`,
+                      backgroundColor: pct > 90 ? 'var(--destructive)' : 'var(--accent)',
+                    }}
+                  />
+                </div>
+                <div className="mt-1 flex justify-between text-[0.625rem] text-[var(--text-secondary)] font-mono-tabular">
+                  <span>Trống {formatBytes(drive.available_bytes)}</span>
+                  <span>{pct}%</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Workspaces */}
+      {workspaces.length > 0 && (
+        <div>
+          <div className="px-2 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Workspaces
+          </div>
+          <div className="space-y-0.5">
+            {workspaces.map((ws) => (
+              <button
+                key={ws.id}
+                type="button"
+                onClick={() => loadWorkspace(ws.id)}
+                className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs cursor-pointer transition-colors duration-150 ${
+                  ws.id === activeWorkspaceId
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <Bookmark className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{ws.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+};

@@ -1,0 +1,660 @@
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use sysinfo::Disks;
+use tauri::{AppHandle, Emitter, State};
+use walkdir::WalkDir;
+
+use crate::models::{
+    DriveInfo, FileEntry, FileOpProgress, FilePreview, FolderSizeUpdate, FolderStats,
+    QuickAccessItem,
+};
+
+pub struct FolderSizeManager {
+    active_requests: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    cache: Arc<Mutex<HashMap<String, (u64, Instant)>>>,
+}
+
+impl FolderSizeManager {
+    pub fn new() -> Self {
+        Self {
+            active_requests: Mutex::new(HashMap::new()),
+            cache: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+}
+
+fn compute_folder_size_cancellable(path: &Path, cancel: &AtomicBool) -> Option<u64> {
+    let mut total = 0u64;
+    for (idx, entry) in WalkDir::new(path)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if idx % 256 == 0 && cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if entry.file_type().is_file() {
+            if let Ok(meta) = entry.metadata() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(total)
+}
+
+fn system_time_to_ms(st: std::io::Result<SystemTime>) -> i64 {
+    st.ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(windows)]
+fn extract_windows_attrs(meta: &fs::Metadata) -> (bool, bool, bool) {
+    use std::os::windows::fs::MetadataExt;
+    let attrs = meta.file_attributes();
+    let is_hidden = (attrs & 0x2) != 0;
+    let is_system = (attrs & 0x4) != 0;
+    let is_readonly = (attrs & 0x1) != 0;
+    (is_hidden, is_system, is_readonly)
+}
+
+#[cfg(not(windows))]
+fn extract_windows_attrs(meta: &fs::Metadata) -> (bool, bool, bool) {
+    (false, false, meta.permissions().readonly())
+}
+
+pub fn build_file_entry(path: &Path) -> Option<FileEntry> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let is_symlink = meta.file_type().is_symlink();
+    let target_meta = if is_symlink {
+        fs::metadata(path).unwrap_or_else(|_| meta.clone())
+    } else {
+        meta.clone()
+    };
+
+    let is_dir = target_meta.is_dir();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string());
+
+    let extension = if is_dir {
+        String::new()
+    } else {
+        path.extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+
+    let (is_hidden, is_system, is_readonly) = extract_windows_attrs(&meta);
+
+    Some(FileEntry {
+        name,
+        path: path.to_string_lossy().to_string(),
+        extension,
+        is_dir,
+        is_symlink,
+        size: if is_dir { 0 } else { target_meta.len() },
+        modified_ms: system_time_to_ms(target_meta.modified()),
+        created_ms: system_time_to_ms(target_meta.created()),
+        is_hidden,
+        is_system,
+        is_readonly,
+    })
+}
+
+#[tauri::command]
+pub fn list_directory(
+    path: String,
+    include_hidden: bool,
+    include_system: bool,
+) -> Result<Vec<FileEntry>, String> {
+    let dir_path = Path::new(&path);
+    if !dir_path.exists() {
+        return Err(format!("Đường dẫn không tồn tại: {}", path));
+    }
+    if !dir_path.is_dir() {
+        return Err(format!("Không phải thư mục: {}", path));
+    }
+
+    let read = fs::read_dir(dir_path).map_err(|e| format!("Không thể đọc thư mục: {}", e))?;
+    let mut entries = Vec::new();
+
+    for item in read.flatten() {
+        if let Some(entry) = build_file_entry(&item.path()) {
+            if !include_hidden && entry.is_hidden {
+                continue;
+            }
+            if !include_system && entry.is_system {
+                continue;
+            }
+            entries.push(entry);
+        }
+    }
+
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    Ok(entries)
+}
+
+#[tauri::command]
+pub fn get_drives() -> Vec<DriveInfo> {
+    let disks = Disks::new_with_refreshed_list();
+    let mut result = Vec::new();
+    for d in disks.list() {
+        let mount = d.mount_point().to_string_lossy().to_string();
+        let raw_name = d.name().to_string_lossy().to_string();
+        let display_name = if raw_name.trim().is_empty() {
+            format!("Local Disk ({})", mount.trim_end_matches('\\'))
+        } else {
+            format!("{} ({})", raw_name, mount.trim_end_matches('\\'))
+        };
+
+        result.push(DriveInfo {
+            name: display_name,
+            mount_point: mount,
+            total_bytes: d.total_space(),
+            available_bytes: d.available_space(),
+            file_system: d.file_system().to_string_lossy().to_string(),
+            kind: format!("{:?}", d.kind()),
+        });
+    }
+    result.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
+    result
+}
+
+#[tauri::command]
+pub fn get_quick_access() -> Vec<QuickAccessItem> {
+    let mut items = Vec::new();
+    let candidates: Vec<(&str, Option<PathBuf>, &str)> = vec![
+        ("Home", dirs::home_dir(), "home"),
+        ("Desktop", dirs::desktop_dir(), "monitor"),
+        ("Downloads", dirs::download_dir(), "download"),
+        ("Documents", dirs::document_dir(), "file-text"),
+        ("Pictures", dirs::picture_dir(), "image"),
+        ("Videos", dirs::video_dir(), "video"),
+        ("Music", dirs::audio_dir(), "music"),
+    ];
+
+    for (name, maybe_path, icon) in candidates {
+        if let Some(p) = maybe_path {
+            if p.exists() {
+                items.push(QuickAccessItem {
+                    name: name.to_string(),
+                    path: p.to_string_lossy().to_string(),
+                    icon: icon.to_string(),
+                });
+            }
+        }
+    }
+    items
+}
+
+fn unique_dest_path(dest_dir: &Path, file_name: &str) -> PathBuf {
+    let candidate = dest_dir.join(file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path_obj = Path::new(file_name);
+    let stem = path_obj
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| file_name.to_string());
+    let ext = path_obj
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+
+    for i in 1..10_000 {
+        let next = dest_dir.join(format!("{} ({}){}", stem, i, ext));
+        if !next.exists() {
+            return next;
+        }
+    }
+    dest_dir.join(format!("{}_copy{}", stem, ext))
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("Lỗi tạo thư mục {}: {}", dst.display(), e))?;
+    for entry in fs::read_dir(src).map_err(|e| format!("Lỗi đọc {}: {}", src.display(), e))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if src_path.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else {
+            fs::copy(&src_path, &dst_path)
+                .map_err(|e| format!("Lỗi copy {}: {}", src_path.display(), e))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn copy_items(
+    app: AppHandle,
+    sources: Vec<String>,
+    dest_dir: String,
+    overwrite: bool,
+) -> Result<Vec<String>, String> {
+    let dest = Path::new(&dest_dir);
+    if !dest.is_dir() {
+        return Err(format!("Thư mục đích không hợp lệ: {}", dest_dir));
+    }
+
+    let total = sources.len();
+    let op_id = format!("copy-{}", chrono::Utc::now().timestamp_millis());
+    let mut created = Vec::new();
+
+    for (idx, src_str) in sources.iter().enumerate() {
+        let src = Path::new(src_str);
+        if !src.exists() {
+            continue;
+        }
+        let name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .ok_or_else(|| "Tên file không hợp lệ".to_string())?;
+
+        let _ = app.emit(
+            "file-op-progress",
+            FileOpProgress {
+                op_id: op_id.clone(),
+                kind: "copy".to_string(),
+                current_item: name.clone(),
+                completed: idx,
+                total,
+                done: false,
+            },
+        );
+
+        let target = if overwrite {
+            dest.join(&name)
+        } else {
+            unique_dest_path(dest, &name)
+        };
+
+        if src.is_dir() {
+            // Prevent copying a directory into itself
+            if target.starts_with(src) {
+                return Err(format!("Không thể sao chép thư mục vào chính nó: {}", name));
+            }
+            copy_dir_recursive(src, &target)?;
+        } else {
+            fs::copy(src, &target).map_err(|e| format!("Lỗi sao chép {}: {}", name, e))?;
+        }
+        created.push(target.to_string_lossy().to_string());
+    }
+
+    let _ = app.emit(
+        "file-op-progress",
+        FileOpProgress {
+            op_id,
+            kind: "copy".to_string(),
+            current_item: String::new(),
+            completed: total,
+            total,
+            done: true,
+        },
+    );
+
+    Ok(created)
+}
+
+#[tauri::command]
+pub fn move_items(
+    app: AppHandle,
+    sources: Vec<String>,
+    dest_dir: String,
+    overwrite: bool,
+) -> Result<Vec<String>, String> {
+    let dest = Path::new(&dest_dir);
+    if !dest.is_dir() {
+        return Err(format!("Thư mục đích không hợp lệ: {}", dest_dir));
+    }
+
+    let total = sources.len();
+    let op_id = format!("move-{}", chrono::Utc::now().timestamp_millis());
+    let mut moved = Vec::new();
+
+    for (idx, src_str) in sources.iter().enumerate() {
+        let src = Path::new(src_str);
+        if !src.exists() {
+            continue;
+        }
+        let name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .ok_or_else(|| "Tên file không hợp lệ".to_string())?;
+
+        let _ = app.emit(
+            "file-op-progress",
+            FileOpProgress {
+                op_id: op_id.clone(),
+                kind: "move".to_string(),
+                current_item: name.clone(),
+                completed: idx,
+                total,
+                done: false,
+            },
+        );
+
+        let target = if overwrite {
+            dest.join(&name)
+        } else {
+            unique_dest_path(dest, &name)
+        };
+
+        if src == target {
+            continue;
+        }
+        if src.is_dir() && target.starts_with(src) {
+            return Err(format!("Không thể di chuyển thư mục vào chính nó: {}", name));
+        }
+
+        if fs::rename(src, &target).is_err() {
+            if src.is_dir() {
+                copy_dir_recursive(src, &target)?;
+                fs::remove_dir_all(src).map_err(|e| format!("Lỗi xóa nguồn {}: {}", name, e))?;
+            } else {
+                fs::copy(src, &target).map_err(|e| format!("Lỗi di chuyển {}: {}", name, e))?;
+                fs::remove_file(src).map_err(|e| format!("Lỗi xóa nguồn {}: {}", name, e))?;
+            }
+        }
+        moved.push(target.to_string_lossy().to_string());
+    }
+
+    let _ = app.emit(
+        "file-op-progress",
+        FileOpProgress {
+            op_id,
+            kind: "move".to_string(),
+            current_item: String::new(),
+            completed: total,
+            total,
+            done: true,
+        },
+    );
+
+    Ok(moved)
+}
+
+#[tauri::command]
+pub fn rename_item(old_path: String, new_name: String) -> Result<String, String> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() {
+        return Err("Tên mới không được để trống".to_string());
+    }
+    let old = Path::new(&old_path);
+    let parent = old
+        .parent()
+        .ok_or_else(|| "Không xác định được thư mục cha".to_string())?;
+    let new_path = parent.join(trimmed);
+    if new_path.exists() && new_path != old {
+        return Err(format!("Đã tồn tại mục có tên '{}'", trimmed));
+    }
+    fs::rename(old, &new_path).map_err(|e| format!("Không thể đổi tên: {}", e))?;
+    Ok(new_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn create_folder(parent_dir: String, name: String) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Tên thư mục không được để trống".to_string());
+    }
+    let target = Path::new(&parent_dir).join(trimmed);
+    if target.exists() {
+        return Err(format!("Thư mục '{}' đã tồn tại", trimmed));
+    }
+    fs::create_dir(&target).map_err(|e| format!("Không thể tạo thư mục: {}", e))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn create_file(parent_dir: String, name: String) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Tên tệp không được để trống".to_string());
+    }
+    let target = Path::new(&parent_dir).join(trimmed);
+    if target.exists() {
+        return Err(format!("Tệp '{}' đã tồn tại", trimmed));
+    }
+    File::create(&target).map_err(|e| format!("Không thể tạo tệp: {}", e))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn delete_to_trash(paths: Vec<String>) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    trash::delete_all(&paths).map_err(|e| format!("Không thể chuyển vào Recycle Bin: {}", e))
+}
+
+#[tauri::command]
+pub fn delete_permanent(paths: Vec<String>) -> Result<(), String> {
+    for p in paths {
+        let path = Path::new(&p);
+        if !path.exists() {
+            continue;
+        }
+        if path.is_dir() {
+            fs::remove_dir_all(path).map_err(|e| format!("Lỗi xóa thư mục {}: {}", p, e))?;
+        } else {
+            fs::remove_file(path).map_err(|e| format!("Lỗi xóa tệp {}: {}", p, e))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn read_file_preview(path: String, max_bytes: Option<usize>) -> Result<FilePreview, String> {
+    let limit = max_bytes.unwrap_or(524_288);
+    let file_path = Path::new(&path);
+    let meta = fs::metadata(file_path).map_err(|e| format!("Không thể đọc tệp: {}", e))?;
+    let total_bytes = meta.len();
+
+    let mut file = File::open(file_path).map_err(|e| format!("Không thể mở tệp: {}", e))?;
+    let mut buf = vec![0u8; limit.min(total_bytes as usize)];
+    let n = file.read(&mut buf).map_err(|e| format!("Lỗi đọc tệp: {}", e))?;
+    buf.truncate(n);
+
+    let check_len = n.min(8192);
+    if buf[..check_len].contains(&0) {
+        return Ok(FilePreview {
+            kind: "binary".to_string(),
+            content: None,
+            truncated: false,
+            total_bytes,
+            line_count: 0,
+        });
+    }
+
+    let text = String::from_utf8_lossy(&buf).to_string();
+    let line_count = text.lines().count();
+
+    Ok(FilePreview {
+        kind: "text".to_string(),
+        content: Some(text),
+        truncated: total_bytes > limit as u64,
+        total_bytes,
+        line_count,
+    })
+}
+
+#[tauri::command]
+pub fn get_folder_stats(path: String) -> Result<FolderStats, String> {
+    let mut files = 0usize;
+    let mut folders = 0usize;
+    let read = fs::read_dir(&path).map_err(|e| e.to_string())?;
+    for entry in read.flatten() {
+        if let Ok(ft) = entry.file_type() {
+            if ft.is_dir() {
+                folders += 1;
+            } else {
+                files += 1;
+            }
+        }
+    }
+    Ok(FolderStats { files, folders })
+}
+
+#[tauri::command]
+pub async fn calculate_folder_sizes(
+    app: AppHandle,
+    state: State<'_, FolderSizeManager>,
+    request_id: String,
+    folder_paths: Vec<String>,
+) -> Result<(), String> {
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut map = state.active_requests.lock().map_err(|e| e.to_string())?;
+        if let Some(prev) = map.insert(request_id.clone(), cancel_flag.clone()) {
+            prev.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let cache_ref = state.cache.clone();
+    let rid = request_id.clone();
+
+    tokio::task::spawn_blocking(move || {
+        for p_str in folder_paths {
+            if cancel_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Ok(c_guard) = cache_ref.lock() {
+                if let Some((cached_sz, ts)) = c_guard.get(&p_str) {
+                    if ts.elapsed().as_secs() < 60 {
+                        let _ = app.emit(
+                            "folder-size-update",
+                            FolderSizeUpdate {
+                                request_id: rid.clone(),
+                                path: p_str,
+                                size: *cached_sz,
+                            },
+                        );
+                        continue;
+                    }
+                }
+            }
+
+            if let Some(sz) = compute_folder_size_cancellable(Path::new(&p_str), &cancel_flag) {
+                if let Ok(mut c_guard) = cache_ref.lock() {
+                    if c_guard.len() > 2000 {
+                        c_guard.clear();
+                    }
+                    c_guard.insert(p_str.clone(), (sz, Instant::now()));
+                }
+                let _ = app.emit(
+                    "folder-size-update",
+                    FolderSizeUpdate {
+                        request_id: rid.clone(),
+                        path: p_str,
+                        size: sz,
+                    },
+                );
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_folder_sizes(
+    state: State<'_, FolderSizeManager>,
+    request_id: String,
+) -> Result<(), String> {
+    let mut map = state.active_requests.lock().map_err(|e| e.to_string())?;
+    if let Some(flag) = map.remove(&request_id) {
+        flag.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("xexplorer_test_{}_{}", label, ts));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_list_create_rename_delete() {
+        let root = make_temp_dir("crud");
+        let sub = create_folder(root.to_string_lossy().to_string(), "docs".into()).unwrap();
+        let file = create_file(sub.clone(), "hello.txt".into()).unwrap();
+
+        let entries = list_directory(sub.clone(), true, true).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "hello.txt");
+        assert_eq!(entries[0].extension, "txt");
+
+        let renamed = rename_item(file, "world.md".into()).unwrap();
+        assert!(Path::new(&renamed).exists());
+
+        delete_permanent(vec![root.to_string_lossy().to_string()]).unwrap();
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn test_read_file_preview_text_and_binary() {
+        let root = make_temp_dir("preview");
+        let txt = root.join("sample.rs");
+        fs::write(&txt, "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+        let preview = read_file_preview(txt.to_string_lossy().to_string(), None).unwrap();
+        assert_eq!(preview.kind, "text");
+        assert_eq!(preview.line_count, 3);
+        assert!(!preview.truncated);
+
+        let bin = root.join("data.bin");
+        fs::write(&bin, &[0u8, 1, 2, 3, 0, 255]).unwrap();
+        let bin_preview = read_file_preview(bin.to_string_lossy().to_string(), None).unwrap();
+        assert_eq!(bin_preview.kind, "binary");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn test_compute_folder_size() {
+        let root = make_temp_dir("fsize");
+        let sub = root.join("nested");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(root.join("a.bin"), vec![1u8; 300]).unwrap();
+        fs::write(sub.join("b.bin"), vec![2u8; 700]).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let sz = compute_folder_size_cancellable(&root, &cancel).unwrap();
+        assert_eq!(sz, 1000);
+
+        cancel.store(true, Ordering::Relaxed);
+        assert!(compute_folder_size_cancellable(&root, &cancel).is_none());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

@@ -1,0 +1,283 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub extension: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub size: u64,
+    pub modified_ms: i64,
+    pub created_ms: i64,
+    pub is_hidden: bool,
+    pub is_system: bool,
+    pub is_readonly: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriveInfo {
+    pub name: String,
+    pub mount_point: String,
+    pub total_bytes: u64,
+    pub available_bytes: u64,
+    pub file_system: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuickAccessItem {
+    pub name: String,
+    pub path: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FilePreview {
+    pub kind: String, // "text" | "binary" | "too_large" | "error"
+    pub content: Option<String>,
+    pub truncated: bool,
+    pub total_bytes: u64,
+    pub line_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderStats {
+    pub files: usize,
+    pub folders: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeepSearchCriteria {
+    pub query: String,
+    pub mode: String, // "substring" | "glob" | "regex"
+    pub extensions: Vec<String>,
+    pub exclude_extensions: Vec<String>,
+    pub exclude_terms: Vec<String>,
+    pub min_size: Option<u64>,
+    pub max_size: Option<u64>,
+    pub modified_after_ms: Option<i64>,
+    pub modified_before_ms: Option<i64>,
+    pub kind_filter: Option<String>, // "folder" | "file" | "image" | "video" | "audio" | "document" | "code" | "archive" | "executable"
+    pub include_hidden: bool,
+    pub include_system: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchBatchPayload {
+    pub search_id: String,
+    pub entries: Vec<FileEntry>,
+    pub done: bool,
+    pub scanned_count: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileOpProgress {
+    pub op_id: String,
+    pub kind: String,
+    pub current_item: String,
+    pub completed: usize,
+    pub total: usize,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ContextMenuResult {
+    None,
+    HandledByShell,
+    OpenFolder { path: String },
+    OpenInNewTab { path: String },
+    OpenInSplitPane { path: String },
+    Rename { path: String },
+    QuickPreview { path: String },
+    FallbackNeeded,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleanupItem {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub modified_ms: i64,
+    pub is_dir: bool,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleanupCategory {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub group: String,  // "system" | "dev" | "apps" | "user"
+    pub safety: String, // "safe" | "review"
+    pub total_bytes: u64,
+    pub file_count: usize,
+    pub items: Vec<CleanupItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskFolderNode {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub file_count: usize,
+    pub percentage: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LargestFileItem {
+    pub name: String,
+    pub path: String,
+    pub extension: String,
+    pub size: u64,
+    pub modified_ms: i64,
+    pub safety: String, // "safe" | "review" | "protected"
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CategoryUsage {
+    pub category: String,
+    pub label: String,
+    pub bytes: u64,
+    pub file_count: usize,
+    pub percentage: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskAnalysisProgress {
+    pub analysis_id: String,
+    pub scanned_files: usize,
+    pub scanned_bytes: u64,
+    pub current_path: String,
+    pub done: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskAnalysisReport {
+    pub analysis_id: String,
+    pub root_path: String,
+    pub total_bytes: u64,
+    pub total_files: usize,
+    pub total_folders: usize,
+    pub top_folders: Vec<DiskFolderNode>,
+    pub largest_files: Vec<LargestFileItem>,
+    pub category_breakdown: Vec<CategoryUsage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleanupResult {
+    pub deleted_count: usize,
+    pub freed_bytes: u64,
+    pub skipped: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppUpdateItem {
+    pub name: String,
+    pub id: String,
+    pub current_version: String,
+    pub available_version: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppUpdatesReport {
+    pub winget_available: bool,
+    pub updates: Vec<AppUpdateItem>,
+    pub checked_at_ms: i64,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppUpgradeProgress {
+    pub app_id: String,
+    pub status: String, // "running" | "success" | "failed"
+    pub message: String,
+    pub completed: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriverUpdateItem {
+    pub title: String,
+    pub driver_class: String,
+    pub manufacturer: String,
+    pub model: String,
+    pub date: String,
+    pub size_bytes: u64,
+    pub is_mandatory: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledDriverItem {
+    pub device_name: String,
+    pub device_class: String,
+    pub manufacturer: String,
+    pub driver_version: String,
+    pub driver_date: String,
+    pub is_old: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriverReport {
+    pub available_updates: Vec<DriverUpdateItem>,
+    pub installed_drivers: Vec<InstalledDriverItem>,
+    pub checked_at_ms: i64,
+    pub update_check_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderSizeUpdate {
+    pub request_id: String,
+    pub path: String,
+    pub size: u64,
+}
+
+fn default_ai_provider() -> String {
+    "openai_compatible".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiConfig {
+    #[serde(default = "default_ai_provider")]
+    pub provider: String, // "openai_compatible" | "gemini" | "claude"
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+    pub temperature: f32,
+    pub max_chars: usize,
+    pub proxy_mode: String, // "direct" | "system" | "custom"
+    pub proxy_url: String,
+    pub ignore_tls_errors: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiStreamChunk {
+    pub request_id: String,
+    pub delta: String,
+    pub done: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiFilterSuggestion {
+    pub query: Option<String>,
+    pub mode: Option<String>,
+    pub category: Option<String>,
+    pub min_size: Option<u64>,
+    pub max_size: Option<u64>,
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    pub deep_search: Option<bool>,
+    pub explanation: String,
+}

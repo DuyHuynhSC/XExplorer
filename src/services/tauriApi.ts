@@ -1,0 +1,184 @@
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type {
+  AiConfig,
+  AiFilterSuggestion,
+  AiMessage,
+  AiStreamChunk,
+  AppUpdatesReport,
+  AppUpgradeProgress,
+  CleanupCategory,
+  CleanupResult,
+  ContextMenuResult,
+  DeepSearchCriteria,
+  DiskAnalysisProgress,
+  DiskAnalysisReport,
+  DriverReport,
+  DriveInfo,
+  FileEntry,
+  FileOpProgress,
+  FilePreview,
+  FolderSizeUpdate,
+  FolderStats,
+  QuickAccessItem,
+  SearchBatchPayload,
+} from '../types/explorer';
+
+export const isTauri = (): boolean =>
+  typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+export function toAssetUrl(filePath: string): string {
+  if (!isTauri()) return filePath;
+  return convertFileSrc(filePath);
+}
+
+export const tauriApi = {
+  listDirectory: (path: string, includeHidden: boolean, includeSystem: boolean) =>
+    invoke<FileEntry[]>('list_directory', { path, includeHidden, includeSystem }),
+
+  getDrives: () => invoke<DriveInfo[]>('get_drives'),
+
+  getQuickAccess: () => invoke<QuickAccessItem[]>('get_quick_access'),
+
+  copyItems: (sources: string[], destDir: string, overwrite = false) =>
+    invoke<string[]>('copy_items', { sources, destDir, overwrite }),
+
+  moveItems: (sources: string[], destDir: string, overwrite = false) =>
+    invoke<string[]>('move_items', { sources, destDir, overwrite }),
+
+  renameItem: (oldPath: string, newName: string) =>
+    invoke<string>('rename_item', { oldPath, newName }),
+
+  createFolder: (parentDir: string, name: string) =>
+    invoke<string>('create_folder', { parentDir, name }),
+
+  createFile: (parentDir: string, name: string) =>
+    invoke<string>('create_file', { parentDir, name }),
+
+  deleteToTrash: (paths: string[]) => invoke<void>('delete_to_trash', { paths }),
+
+  deletePermanent: (paths: string[]) => invoke<void>('delete_permanent', { paths }),
+
+  readFilePreview: (path: string, maxBytes?: number) =>
+    invoke<FilePreview>('read_file_preview', { path, maxBytes }),
+
+  getFolderStats: (path: string) => invoke<FolderStats>('get_folder_stats', { path }),
+
+  calculateFolderSizes: (requestId: string, folderPaths: string[]) =>
+    invoke<void>('calculate_folder_sizes', { requestId, folderPaths }),
+
+  cancelFolderSizes: (requestId: string) =>
+    invoke<void>('cancel_folder_sizes', { requestId }),
+
+  openPath: (path: string) => invoke<void>('open_path', { path }),
+
+  openInTerminal: (dirPath: string) => invoke<void>('open_in_terminal', { dirPath }),
+
+  revealInExplorer: (path: string) => invoke<void>('reveal_in_explorer', { path }),
+
+  showProperties: (path: string) => invoke<void>('show_properties', { path }),
+
+  showShellContextMenu: (paths: string[], shiftHeld: boolean) =>
+    invoke<ContextMenuResult>('show_shell_context_menu', { paths, shiftHeld }),
+
+  showBackgroundContextMenu: (dirPath: string, shiftHeld: boolean) =>
+    invoke<ContextMenuResult>('show_background_context_menu', { dirPath, shiftHeld }),
+
+  syncWatchedPaths: (paths: string[]) => invoke<void>('sync_watched_paths', { paths }),
+
+  startDeepSearch: (
+    searchId: string,
+    rootPath: string,
+    criteria: DeepSearchCriteria,
+  ) => invoke<void>('start_deep_search', { searchId, rootPath, criteria }),
+
+  cancelDeepSearch: (searchId: string) =>
+    invoke<void>('cancel_deep_search', { searchId }),
+
+  scanCCleanupSuggestions: () =>
+    invoke<CleanupCategory[]>('scan_c_cleanup_suggestions'),
+
+  startDiskAnalysis: (analysisId: string, rootPath: string) =>
+    invoke<DiskAnalysisReport>('start_disk_analysis', { analysisId, rootPath }),
+
+  cancelDiskAnalysis: (analysisId: string) =>
+    invoke<void>('cancel_disk_analysis', { analysisId }),
+
+  cleanupDiskItems: (paths: string[], permanent: boolean) =>
+    invoke<CleanupResult>('cleanup_disk_items', { paths, permanent }),
+
+  checkAppUpdates: () => invoke<AppUpdatesReport>('check_app_updates'),
+
+  upgradeApps: (ids: string[]) => invoke<string[]>('upgrade_apps', { ids }),
+
+  checkDriverUpdates: () => invoke<DriverReport>('check_driver_updates'),
+
+  openWindowsUpdateSettings: (optionalDrivers: boolean) =>
+    invoke<void>('open_windows_update_settings', { optionalDrivers }),
+
+  openDeviceManager: () => invoke<void>('open_device_manager'),
+
+  hideToTray: () => invoke<void>('hide_to_tray'),
+
+  aiListModels: (config: AiConfig) =>
+    invoke<string[]>('ai_list_models', { config }),
+
+  aiTestConnection: (config: AiConfig) =>
+    invoke<string>('ai_test_connection', { config }),
+
+  aiChatStream: (requestId: string, config: AiConfig, messages: AiMessage[]) =>
+    invoke<void>('ai_chat_stream', { requestId, config, messages }),
+
+  aiCancelStream: (requestId: string) =>
+    invoke<void>('ai_cancel_stream', { requestId }),
+
+  aiNaturalFilter: (config: AiConfig, prompt: string, currentDate: string) =>
+    invoke<AiFilterSuggestion>('ai_natural_filter', { config, prompt, currentDate }),
+
+  aiCompareFiles: (
+    requestId: string,
+    config: AiConfig,
+    pathA: string,
+    pathB: string,
+  ) => invoke<void>('ai_compare_files', { requestId, config, pathA, pathB }),
+
+  aiAdviseDiskItem: (
+    requestId: string,
+    config: AiConfig,
+    path: string,
+    sizeBytes: number,
+  ) => invoke<void>('ai_advise_disk_item', { requestId, config, path, sizeBytes }),
+
+  loadAppData: (key: string) => invoke<string | null>('load_app_data', { key }),
+
+  saveAppData: (key: string, value: string) =>
+    invoke<void>('save_app_data', { key, value }),
+
+  onFsChanged: (cb: (dirs: string[]) => void): Promise<UnlistenFn> =>
+    listen<string[]>('fs-changed', (e) => cb(e.payload)),
+
+  onSearchResults: (cb: (payload: SearchBatchPayload) => void): Promise<UnlistenFn> =>
+    listen<SearchBatchPayload>('search-results', (e) => cb(e.payload)),
+
+  onFileOpProgress: (cb: (payload: FileOpProgress) => void): Promise<UnlistenFn> =>
+    listen<FileOpProgress>('file-op-progress', (e) => cb(e.payload)),
+
+  onDiskAnalysisProgress: (
+    cb: (payload: DiskAnalysisProgress) => void,
+  ): Promise<UnlistenFn> =>
+    listen<DiskAnalysisProgress>('disk-analysis-progress', (e) => cb(e.payload)),
+
+  onAppUpgradeProgress: (
+    cb: (payload: AppUpgradeProgress) => void,
+  ): Promise<UnlistenFn> =>
+    listen<AppUpgradeProgress>('app-upgrade-progress', (e) => cb(e.payload)),
+
+  onTrayAction: (cb: (action: string) => void): Promise<UnlistenFn> =>
+    listen<string>('tray-action', (e) => cb(e.payload)),
+
+  onFolderSizeUpdate: (cb: (payload: FolderSizeUpdate) => void): Promise<UnlistenFn> =>
+    listen<FolderSizeUpdate>('folder-size-update', (e) => cb(e.payload)),
+
+  onAiStreamChunk: (cb: (payload: AiStreamChunk) => void): Promise<UnlistenFn> =>
+    listen<AiStreamChunk>('ai-stream-chunk', (e) => cb(e.payload)),
+};

@@ -1,0 +1,180 @@
+import { useEffect } from 'react';
+import { isTauri, tauriApi } from '../services/tauriApi';
+import { useExplorerStore } from '../store/useExplorerStore';
+import { findPane } from '../utils/layoutTree';
+
+function isTypingInInput(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || target.isContentEditable;
+}
+
+export function useKeyboardShortcuts() {
+  useEffect(() => {
+    const onKeyDown = async (e: KeyboardEvent) => {
+      const store = useExplorerStore.getState();
+      const pane = findPane(store.layoutTree, store.activePaneId);
+      const tab = pane?.tabs.find((t) => t.id === pane.activeTabId);
+      const typing = isTypingInInput(e.target);
+
+      // Ctrl shortcuts work globally
+      if (e.ctrlKey && !e.altKey) {
+        switch (e.key.toLowerCase()) {
+          case 't':
+            if (pane) {
+              e.preventDefault();
+              store.openTab(pane.id);
+            }
+            return;
+          case 'w':
+            if (pane && tab) {
+              e.preventDefault();
+              store.closeTab(pane.id, tab.id);
+            }
+            return;
+          case 'tab':
+            e.preventDefault();
+            store.cycleActiveTab(e.shiftKey ? -1 : 1);
+            return;
+          case '\\':
+            if (pane) {
+              e.preventDefault();
+              store.splitActiveOrTargetPane(
+                pane.id,
+                e.shiftKey ? 'horizontal' : 'vertical',
+              );
+            }
+            return;
+          case 'f':
+            if (pane) {
+              e.preventDefault();
+              const input = document.querySelector<HTMLInputElement>(
+                `[data-filter-input="${pane.id}"]`,
+              );
+              input?.focus();
+              input?.select();
+            }
+            return;
+          case 'l':
+            if (pane) {
+              e.preventDefault();
+              const trigger = document.querySelector<HTMLElement>(
+                `[data-address-trigger="${pane.id}"]`,
+              );
+              trigger?.click();
+            }
+            return;
+          case 'h':
+            e.preventDefault();
+            store.toggleShowHiddenFiles();
+            return;
+          case 'c':
+            if (!typing && tab && tab.selectedPaths.length > 0) {
+              e.preventDefault();
+              store.setClipboard({ mode: 'copy', paths: tab.selectedPaths });
+              store.pushToast('info', `Đã copy ${tab.selectedPaths.length} mục`);
+            }
+            return;
+          case 'x':
+            if (!typing && tab && tab.selectedPaths.length > 0) {
+              e.preventDefault();
+              store.setClipboard({ mode: 'cut', paths: tab.selectedPaths });
+              store.pushToast('info', `Đã cut ${tab.selectedPaths.length} mục`);
+            }
+            return;
+          case 'v':
+            if (!typing && tab && store.clipboard && isTauri()) {
+              e.preventDefault();
+              try {
+                if (store.clipboard.mode === 'copy') {
+                  await tauriApi.copyItems(store.clipboard.paths, tab.path, false);
+                } else {
+                  await tauriApi.moveItems(store.clipboard.paths, tab.path, false);
+                  store.setClipboard(null);
+                }
+                store.triggerRefresh(tab.path);
+              } catch (err) {
+                store.pushToast('error', String(err));
+              }
+            }
+            return;
+          case '=':
+          case '+':
+            e.preventDefault();
+            store.adjustFontScale(0.05);
+            return;
+          case '-':
+            e.preventDefault();
+            store.adjustFontScale(-0.05);
+            return;
+          case '0':
+            e.preventDefault();
+            store.resetFontScale();
+            return;
+        }
+      }
+
+      if (e.altKey && pane && tab) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          store.goBack(pane.id, tab.id);
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          store.goForward(pane.id, tab.id);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          store.goUp(pane.id, tab.id);
+          return;
+        }
+      }
+
+      if (typing) return;
+
+      if (e.key === 'F5' && tab) {
+        e.preventDefault();
+        store.triggerRefresh(tab.path);
+      } else if (e.key === 'F2' && pane && tab && tab.selectedPaths.length === 1) {
+        e.preventDefault();
+        store.setRenamingTarget({ paneId: pane.id, path: tab.selectedPaths[0] });
+      } else if (e.key === ' ' && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        store.setPreviewVisible(!store.previewVisible);
+      } else if (e.key === 'Delete' && tab && tab.selectedPaths.length > 0 && isTauri()) {
+        e.preventDefault();
+        try {
+          if (e.shiftKey) {
+            const ok = window.confirm(
+              `Xóa vĩnh viễn ${tab.selectedPaths.length} mục đã chọn?`,
+            );
+            if (!ok) return;
+            await tauriApi.deletePermanent(tab.selectedPaths);
+          } else {
+            await tauriApi.deleteToTrash(tab.selectedPaths);
+          }
+          store.setSelectedPaths(pane!.id, tab.id, []);
+          store.triggerRefresh(tab.path);
+        } catch (err) {
+          store.pushToast('error', String(err));
+        }
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey || e.deltaY === 0) return;
+      e.preventDefault();
+      const store = useExplorerStore.getState();
+      store.adjustFontScale(e.deltaY < 0 ? 0.05 : -0.05);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('wheel', onWheel);
+    };
+  }, []);
+}
