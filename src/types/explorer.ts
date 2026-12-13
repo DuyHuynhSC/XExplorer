@@ -246,10 +246,26 @@ export interface DiskAnalysisReport {
   category_breakdown: CategoryUsage[];
 }
 
+export interface CleanupProgress {
+  cleanup_id: string;
+  phase: 'preparing' | 'deleting' | 'done' | 'cancelled' | string;
+  action: 'scan' | 'recycle_bin' | 'remove_file' | 'remove_dir' | 'skip' | 'info' | string;
+  current_path: string;
+  completed: number;
+  total: number;
+  deleted_count: number;
+  freed_bytes: number;
+  skipped_count: number;
+  message: string;
+  level: 'info' | 'success' | 'warn' | 'error' | string;
+  done: boolean;
+}
+
 export interface CleanupResult {
   deleted_count: number;
   freed_bytes: number;
   skipped: string[];
+  cancelled?: boolean;
 }
 
 export interface AppUpdateItem {

@@ -8,6 +8,7 @@ import type {
   AppUpdatesReport,
   AppUpgradeProgress,
   CleanupCategory,
+  CleanupProgress,
   CleanupResult,
   ContextMenuResult,
   DeepSearchCriteria,
@@ -104,8 +105,11 @@ export const tauriApi = {
   cancelDiskAnalysis: (analysisId: string) =>
     invoke<void>('cancel_disk_analysis', { analysisId }),
 
-  cleanupDiskItems: (paths: string[], permanent: boolean) =>
-    invoke<CleanupResult>('cleanup_disk_items', { paths, permanent }),
+  cleanupDiskItems: (cleanupId: string, paths: string[], permanent: boolean) =>
+    invoke<CleanupResult>('cleanup_disk_items', { cleanupId, paths, permanent }),
+
+  cancelCleanup: (cleanupId: string) =>
+    invoke<void>('cancel_cleanup', { cleanupId }),
 
   checkAppUpdates: () => invoke<AppUpdatesReport>('check_app_updates'),
 
@@ -167,6 +171,9 @@ export const tauriApi = {
     cb: (payload: DiskAnalysisProgress) => void,
   ): Promise<UnlistenFn> =>
     listen<DiskAnalysisProgress>('disk-analysis-progress', (e) => cb(e.payload)),
+
+  onCleanupProgress: (cb: (payload: CleanupProgress) => void): Promise<UnlistenFn> =>
+    listen<CleanupProgress>('cleanup-progress', (e) => cb(e.payload)),
 
   onAppUpgradeProgress: (
     cb: (payload: AppUpgradeProgress) => void,

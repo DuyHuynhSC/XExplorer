@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   FolderOpen,
@@ -13,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -20,6 +22,7 @@ import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type {
   CleanupCategory,
+  CleanupProgress,
   DiskAnalysisProgress,
   DiskAnalysisReport,
   DriveInfo,
@@ -29,6 +32,15 @@ import { findPane, genId } from '../../utils/layoutTree';
 import { MarkdownPreview } from '../Preview/MarkdownPreview';
 
 type AnalyzerTab = 'cleanup' | 'largest' | 'folders';
+
+interface CleanupLogEntry {
+  id: string;
+  time: string;
+  level: string;
+  action: string;
+  message: string;
+  path: string;
+}
 
 const CATEGORY_COLORS: Record<string, string> = {
   video: '#F43F5E',
@@ -75,6 +87,11 @@ export const DiskAnalyzerModal: React.FC = () => {
   const [selectedMap, setSelectedMap] = useState<Record<string, number>>({});
   const [permanentDelete, setPermanentDelete] = useState(false);
   const [cleaning, setCleaning] = useState(false);
+  const [cleanupProgress, setCleanupProgress] = useState<CleanupProgress | null>(null);
+  const [cleanupLogs, setCleanupLogs] = useState<CleanupLogEntry[]>([]);
+  const [cleanupLogExpanded, setCleanupLogExpanded] = useState(true);
+  const activeCleanupIdRef = useRef<string | null>(null);
+  const logBottomRef = useRef<HTMLDivElement | null>(null);
 
   // AI Advisor state
   const [aiAdviceTarget, setAiAdviceTarget] = useState<string | null>(null);
@@ -134,6 +151,44 @@ export const DiskAnalyzerModal: React.FC = () => {
       if (unlisten) unlisten();
     };
   }, [diskAnalyzerOpen]);
+
+  const appendCleanupLog = useCallback(
+    (level: string, action: string, message: string, path = '') => {
+      const now = new Date();
+      const time = now.toLocaleTimeString('vi-VN', { hour12: false });
+      setCleanupLogs((prev) => {
+        const next = [
+          ...prev,
+          { id: genId('clog'), time, level, action, message, path },
+        ];
+        return next.length > 200 ? next.slice(next.length - 200) : next;
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!diskAnalyzerOpen || !isTauri()) return;
+    let unlisten: (() => void) | null = null;
+    tauriApi
+      .onCleanupProgress((p) => {
+        if (p.cleanup_id !== activeCleanupIdRef.current) return;
+        setCleanupProgress(p);
+        appendCleanupLog(p.level, p.action, p.message, p.current_path);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [diskAnalyzerOpen, appendCleanupLog]);
+
+  useEffect(() => {
+    if (cleanupLogExpanded && cleanupLogs.length > 0) {
+      logBottomRef.current?.scrollIntoView({ behavior: 'auto' });
+    }
+  }, [cleanupLogs.length, cleanupLogExpanded]);
 
   useEffect(() => {
     if (!diskAnalyzerOpen || !isTauri()) return;
@@ -260,12 +315,36 @@ export const DiskAnalyzerModal: React.FC = () => {
     [categories],
   );
 
+  const handleCloseModal = useCallback(() => {
+    if (isTauri()) {
+      if (activeAnalysisIdRef.current) {
+        tauriApi.cancelDiskAnalysis(activeAnalysisIdRef.current).catch(() => {});
+      }
+      if (activeCleanupIdRef.current && cleaning) {
+        tauriApi.cancelCleanup(activeCleanupIdRef.current).catch(() => {});
+      }
+      if (activeAiReqRef.current && aiAdvising) {
+        tauriApi.aiCancelStream(activeAiReqRef.current).catch(() => {});
+      }
+    }
+    setAnalyzing(false);
+    setAiAdvising(false);
+    closeDiskAnalyzer();
+  }, [cleaning, aiAdvising, closeDiskAnalyzer]);
+
   const openInActiveExplorerTab = (dirPath: string) => {
     const pane = findPane(layoutTree, activePaneId);
     const tab = pane?.tabs.find((t) => t.id === pane.activeTabId);
     if (pane && tab) {
       navigateTab(pane.id, tab.id, dirPath);
-      closeDiskAnalyzer();
+      handleCloseModal();
+    }
+  };
+
+  const stopCleanup = () => {
+    if (activeCleanupIdRef.current && isTauri()) {
+      appendCleanupLog('warn', 'info', 'Đang gửi yêu cầu dừng dọn dẹp...');
+      tauriApi.cancelCleanup(activeCleanupIdRef.current).catch(() => {});
     }
   };
 
@@ -276,11 +355,44 @@ export const DiskAnalyzerModal: React.FC = () => {
       : `Chuyển ${selectedEntries.length} mục (~${formatBytes(selectedTotalBytes)}) vào Recycle Bin?`;
     if (!window.confirm(msg)) return;
 
+    const cid = genId('clean');
+    activeCleanupIdRef.current = cid;
+    setCleanupLogs([]);
+    setCleanupProgress({
+      cleanup_id: cid,
+      phase: 'preparing',
+      action: 'scan',
+      current_path: '',
+      completed: 0,
+      total: selectedEntries.length,
+      deleted_count: 0,
+      freed_bytes: 0,
+      skipped_count: 0,
+      message: `Bắt đầu dọn dẹp ${selectedEntries.length} mục (${
+        permanentDelete ? 'Xóa vĩnh viễn' : 'Recycle Bin'
+      })...`,
+      level: 'info',
+      done: false,
+    });
+    setCleanupLogExpanded(true);
+    appendCleanupLog(
+      'info',
+      'info',
+      `Bắt đầu dọn dẹp ${selectedEntries.length} mục (chế độ: ${
+        permanentDelete ? 'Xóa vĩnh viễn' : 'Recycle Bin'
+      })`,
+    );
+
     setCleaning(true);
     try {
       const paths = selectedEntries.map(([p]) => p);
-      const res = await tauriApi.cleanupDiskItems(paths, permanentDelete);
-      if (res.freed_bytes > 0) {
+      const res = await tauriApi.cleanupDiskItems(cid, paths, permanentDelete);
+      if (res.cancelled) {
+        pushToast(
+          'info',
+          `Đã dừng dọn dẹp: xử lý ${res.deleted_count} mục (${formatBytes(res.freed_bytes)}).`,
+        );
+      } else if (res.freed_bytes > 0) {
         pushToast(
           'success',
           `Đã giải phóng ${formatBytes(res.freed_bytes)} (${res.deleted_count} mục)${
@@ -290,14 +402,36 @@ export const DiskAnalyzerModal: React.FC = () => {
       } else if (res.skipped.length > 0) {
         pushToast('info', `Không thể xóa ${res.skipped.length} mục (đang được sử dụng hoặc bảo vệ).`);
       }
+
+      if (res.skipped.length > 0) {
+        for (const s of res.skipped.slice(0, 15)) {
+          appendCleanupLog('warn', 'skip', 'Mục bị bỏ qua', s);
+        }
+        if (res.skipped.length > 15) {
+          appendCleanupLog(
+            'warn',
+            'skip',
+            `...và còn ${res.skipped.length - 15} mục bị bỏ qua khác.`,
+          );
+        }
+      }
+
       setSelectedMap({});
+      appendCleanupLog(
+        'info',
+        'scan',
+        'Đang cập nhật dung lượng ổ đĩa & làm mới gợi ý dọn dẹp...',
+      );
       loadDrives();
-      loadCleanupSuggestions();
+      await loadCleanupSuggestions();
       triggerRefresh();
       if (report) {
+        appendCleanupLog('info', 'scan', `Đang chạy lại phân tích sâu (${targetPath})...`);
         runDeepAnalysis(targetPath, false);
       }
+      appendCleanupLog('success', 'info', 'Hoàn tất quy trình dọn dẹp.');
     } catch (err) {
+      appendCleanupLog('error', 'info', `Lỗi dọn dẹp: ${String(err)}`);
       pushToast('error', String(err));
     } finally {
       setCleaning(false);
@@ -377,7 +511,7 @@ export const DiskAnalyzerModal: React.FC = () => {
 
             <button
               type="button"
-              onClick={closeDiskAnalyzer}
+              onClick={handleCloseModal}
               aria-label="Đóng"
               className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
             >
@@ -875,6 +1009,142 @@ export const DiskAnalyzerModal: React.FC = () => {
           )}
         </div>
 
+        {/* Cleanup Real-time Progress & Log Panel */}
+        {(cleaning || cleanupLogs.length > 0) && (
+          <div
+            className="shrink-0 border-t px-4 py-2 space-y-1.5"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                {cleaning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)] shrink-0" />
+                ) : cleanupProgress?.phase === 'cancelled' ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent-cta)] shrink-0" />
+                )}
+                <Terminal className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {cleaning ? 'Đang thực thi dọn dẹp' : 'Nhật ký dọn dẹp'}
+                </span>
+                {cleanupProgress && (
+                  <span className="text-[0.6875rem] font-mono-tabular text-[var(--text-secondary)] truncate">
+                    • {cleanupProgress.completed}/{cleanupProgress.total} mục • Đã xóa{' '}
+                    {cleanupProgress.deleted_count} ({formatBytes(cleanupProgress.freed_bytes)})
+                    {cleanupProgress.skipped_count > 0
+                      ? ` • Bỏ qua ${cleanupProgress.skipped_count}`
+                      : ''}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setCleanupLogExpanded((v) => !v)}
+                  className="px-2 py-0.5 rounded text-[0.6875rem] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer flex items-center gap-1"
+                >
+                  {cleanupLogExpanded ? (
+                    <>
+                      <ChevronDown className="w-3 h-3" />
+                      Thu gọn
+                    </>
+                  ) : (
+                    <>
+                      <ChevronRight className="w-3 h-3" />
+                      Xem log ({cleanupLogs.length})
+                    </>
+                  )}
+                </button>
+                {!cleaning && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCleanupLogs([]);
+                      setCleanupProgress(null);
+                    }}
+                    title="Đóng nhật ký"
+                    className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {cleanupProgress && cleanupProgress.total > 0 && (
+              <div className="h-1 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-150"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round((cleanupProgress.completed / cleanupProgress.total) * 100),
+                    )}%`,
+                    backgroundColor:
+                      cleanupProgress.phase === 'cancelled'
+                        ? '#f59e0b'
+                        : 'var(--accent-cta)',
+                  }}
+                />
+              </div>
+            )}
+
+            {cleaning && cleanupProgress && (
+              <div
+                className="px-2.5 py-1 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[0.6875rem] font-mono-tabular flex items-center gap-2 min-w-0"
+                title={cleanupProgress.current_path || cleanupProgress.message}
+              >
+                <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-semibold shrink-0">
+                  {cleanupProgress.action}
+                </span>
+                <span className="text-[var(--text-primary)] truncate">
+                  {cleanupProgress.message}
+                </span>
+                {cleanupProgress.current_path && (
+                  <span className="text-[var(--text-muted)] truncate ml-auto">
+                    {cleanupProgress.current_path}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {cleanupLogExpanded && (
+              <div className="max-h-32 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] p-2 space-y-0.5 font-mono-tabular text-[0.6875rem]">
+                {cleanupLogs.map((log) => (
+                  <div key={log.id} className="flex items-start gap-2 leading-snug">
+                    <span className="text-[var(--text-muted)] shrink-0">[{log.time}]</span>
+                    <span
+                      className={`shrink-0 font-semibold ${
+                        log.level === 'error'
+                          ? 'text-[var(--destructive)]'
+                          : log.level === 'warn'
+                            ? 'text-amber-400'
+                            : log.level === 'success'
+                              ? 'text-[var(--accent-cta)]'
+                              : 'text-[var(--accent)]'
+                      }`}
+                    >
+                      [{log.action}]
+                    </span>
+                    <span className="text-[var(--text-primary)] break-all">
+                      {log.message}
+                      {log.path ? (
+                        <span className="text-[var(--text-muted)]"> — {log.path}</span>
+                      ) : null}
+                    </span>
+                  </div>
+                ))}
+                <div ref={logBottomRef} />
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Footer Action Bar */}
         <div
           className="shrink-0 px-4 py-2.5 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -903,7 +1173,17 @@ export const DiskAnalyzerModal: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            {selectedEntries.length > 0 && (
+            {cleaning && (
+              <button
+                type="button"
+                onClick={stopCleanup}
+                className="px-3 py-1.5 rounded font-medium bg-[var(--destructive-soft)] border border-[var(--destructive)] text-[var(--destructive)] hover:opacity-90 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Dừng dọn dẹp</span>
+              </button>
+            )}
+            {selectedEntries.length > 0 && !cleaning && (
               <button
                 type="button"
                 onClick={() => setSelectedMap({})}

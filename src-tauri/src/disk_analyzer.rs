@@ -10,18 +10,20 @@ use tauri::{AppHandle, Emitter, State};
 use walkdir::WalkDir;
 
 use crate::models::{
-    CategoryUsage, CleanupCategory, CleanupItem, CleanupResult, DiskAnalysisProgress,
-    DiskAnalysisReport, DiskFolderNode, LargestFileItem,
+    CategoryUsage, CleanupCategory, CleanupItem, CleanupProgress, CleanupResult,
+    DiskAnalysisProgress, DiskAnalysisReport, DiskFolderNode, LargestFileItem,
 };
 
 pub struct DiskAnalyzerManager {
     active_scans: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    active_cleanups: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl DiskAnalyzerManager {
     pub fn new() -> Self {
         Self {
             active_scans: Mutex::new(HashMap::new()),
+            active_cleanups: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -896,90 +898,631 @@ pub fn cancel_disk_analysis(
     Ok(())
 }
 
-fn delete_single_target(target: &Path, permanent: bool) -> Result<u64, String> {
-    let size = if target.is_dir() {
-        dir_size_and_count(target).0
+#[tauri::command]
+pub fn cancel_cleanup(
+    state: State<'_, DiskAnalyzerManager>,
+    cleanup_id: String,
+) -> Result<(), String> {
+    let mut map = state.active_cleanups.lock().map_err(|e| e.to_string())?;
+    if let Some(flag) = map.remove(&cleanup_id) {
+        flag.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+fn path_display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| path.to_string_lossy().to_string())
+}
+
+fn make_cleanup_progress(
+    cleanup_id: &str,
+    phase: &str,
+    action: &str,
+    current_path: &str,
+    completed: usize,
+    total: usize,
+    deleted_count: usize,
+    freed_bytes: u64,
+    skipped_count: usize,
+    message: String,
+    level: &str,
+    done: bool,
+) -> CleanupProgress {
+    CleanupProgress {
+        cleanup_id: cleanup_id.to_string(),
+        phase: phase.to_string(),
+        action: action.to_string(),
+        current_path: current_path.to_string(),
+        completed,
+        total,
+        deleted_count,
+        freed_bytes,
+        skipped_count,
+        message,
+        level: level.to_string(),
+        done,
+    }
+}
+
+pub fn cleanup_disk_items_sync(
+    cleanup_id: &str,
+    paths: Vec<String>,
+    permanent: bool,
+    cancel_flag: &AtomicBool,
+    mut on_progress: impl FnMut(CleanupProgress),
+) -> CleanupResult {
+    let mut deleted_count = 0usize;
+    let mut freed_bytes = 0u64;
+    let mut skipped: Vec<String> = Vec::new();
+    let mut targets: Vec<PathBuf> = Vec::new();
+
+    on_progress(make_cleanup_progress(
+        cleanup_id,
+        "preparing",
+        "scan",
+        "",
+        0,
+        paths.len(),
+        0,
+        0,
+        0,
+        format!("Đang chuẩn bị danh sách dọn dẹp ({} mục đã chọn)...", paths.len()),
+        "info",
+        false,
+    ));
+
+    for p_str in &paths {
+        if cancel_flag.load(Ordering::Relaxed) {
+            break;
+        }
+        let p = Path::new(p_str);
+        if !p.exists() {
+            continue;
+        }
+        if is_protected_path(p) {
+            skipped.push(format!("{} (Được bảo vệ hệ thống)", p_str));
+            on_progress(make_cleanup_progress(
+                cleanup_id,
+                "preparing",
+                "skip",
+                p_str,
+                0,
+                paths.len(),
+                0,
+                0,
+                skipped.len(),
+                format!("Bỏ qua đường dẫn được bảo vệ: {}", path_display_name(p)),
+                "warn",
+                false,
+            ));
+            continue;
+        }
+
+        if p.is_dir() {
+            // Clean children inside cache/temp folders so locked files don't abort everything
+            let Ok(entries) = fs::read_dir(p) else {
+                skipped.push(format!("{} (Không có quyền đọc)", p_str));
+                on_progress(make_cleanup_progress(
+                    cleanup_id,
+                    "preparing",
+                    "skip",
+                    p_str,
+                    0,
+                    paths.len(),
+                    0,
+                    0,
+                    skipped.len(),
+                    format!("Không có quyền đọc thư mục: {}", path_display_name(p)),
+                    "warn",
+                    false,
+                ));
+                continue;
+            };
+            for child_res in entries {
+                if cancel_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Ok(child) = child_res else {
+                    continue;
+                };
+                let cp = child.path();
+                if is_protected_path(&cp) {
+                    continue;
+                }
+                targets.push(cp);
+            }
+        } else {
+            targets.push(p.to_path_buf());
+        }
+    }
+
+    let total = targets.len();
+    let mut completed = 0usize;
+    let mut cancelled = cancel_flag.load(Ordering::Relaxed);
+
+    if !cancelled {
+        on_progress(make_cleanup_progress(
+            cleanup_id,
+            "preparing",
+            "info",
+            "",
+            0,
+            total,
+            0,
+            0,
+            skipped.len(),
+            format!("Tìm thấy {} mục cần xử lý", total),
+            "info",
+            false,
+        ));
+    }
+
+    let mut last_emit = Instant::now();
+
+    if !cancelled {
+        if permanent {
+            for target in targets {
+                if cancel_flag.load(Ordering::Relaxed) {
+                    cancelled = true;
+                    break;
+                }
+
+                let t_str = target.to_string_lossy().to_string();
+                let t_name = path_display_name(&target);
+
+                if target.is_dir() {
+                    if last_emit.elapsed().as_millis() >= 80 || completed == 0 {
+                        on_progress(make_cleanup_progress(
+                            cleanup_id,
+                            "deleting",
+                            "remove_dir",
+                            &t_str,
+                            completed,
+                            total,
+                            deleted_count,
+                            freed_bytes,
+                            skipped.len(),
+                            format!("Đang xóa vĩnh viễn thư mục: {}", t_name),
+                            "info",
+                            false,
+                        ));
+                        last_emit = Instant::now();
+                    }
+
+                    for entry in WalkDir::new(&target)
+                        .contents_first(true)
+                        .follow_links(false)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if cancel_flag.load(Ordering::Relaxed) {
+                            cancelled = true;
+                            break;
+                        }
+                        let ep = entry.path();
+                        if is_protected_path(ep) {
+                            continue;
+                        }
+                        if entry.file_type().is_dir() {
+                            let _ = fs::remove_dir(ep);
+                            continue;
+                        }
+
+                        let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        let fname = path_display_name(ep);
+                        let ep_str = ep.to_string_lossy().to_string();
+
+                        match fs::remove_file(ep) {
+                            Ok(()) => {
+                                deleted_count += 1;
+                                freed_bytes = freed_bytes.saturating_add(sz);
+                                if last_emit.elapsed().as_millis() >= 100 {
+                                    on_progress(make_cleanup_progress(
+                                        cleanup_id,
+                                        "deleting",
+                                        "remove_file",
+                                        &ep_str,
+                                        completed,
+                                        total,
+                                        deleted_count,
+                                        freed_bytes,
+                                        skipped.len(),
+                                        format!("Đang xóa tệp: {}", fname),
+                                        "info",
+                                        false,
+                                    ));
+                                    last_emit = Instant::now();
+                                }
+                            }
+                            Err(e) => {
+                                skipped.push(format!("{} ({})", ep_str, e));
+                                on_progress(make_cleanup_progress(
+                                    cleanup_id,
+                                    "deleting",
+                                    "skip",
+                                    &ep_str,
+                                    completed,
+                                    total,
+                                    deleted_count,
+                                    freed_bytes,
+                                    skipped.len(),
+                                    format!("Bỏ qua (đang khóa/lỗi): {}", fname),
+                                    "warn",
+                                    false,
+                                ));
+                                last_emit = Instant::now();
+                            }
+                        }
+                    }
+
+                    if cancelled {
+                        break;
+                    }
+                } else {
+                    let sz = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+                    if last_emit.elapsed().as_millis() >= 80 || completed == 0 {
+                        on_progress(make_cleanup_progress(
+                            cleanup_id,
+                            "deleting",
+                            "remove_file",
+                            &t_str,
+                            completed,
+                            total,
+                            deleted_count,
+                            freed_bytes,
+                            skipped.len(),
+                            format!("Đang xóa tệp: {}", t_name),
+                            "info",
+                            false,
+                        ));
+                        last_emit = Instant::now();
+                    }
+
+                    match fs::remove_file(&target) {
+                        Ok(()) => {
+                            deleted_count += 1;
+                            freed_bytes = freed_bytes.saturating_add(sz);
+                        }
+                        Err(e) => {
+                            skipped.push(format!("{} ({})", t_str, e));
+                            on_progress(make_cleanup_progress(
+                                cleanup_id,
+                                "deleting",
+                                "skip",
+                                &t_str,
+                                completed,
+                                total,
+                                deleted_count,
+                                freed_bytes,
+                                skipped.len(),
+                                format!("Bỏ qua (đang khóa/lỗi): {}", t_name),
+                                "warn",
+                                false,
+                            ));
+                            last_emit = Instant::now();
+                        }
+                    }
+                }
+
+                completed += 1;
+            }
+        } else {
+            const RECYCLE_BATCH_SIZE: usize = 50;
+            let mut file_batch: Vec<PathBuf> = Vec::with_capacity(RECYCLE_BATCH_SIZE);
+
+            let flush_file_batch = |batch: &mut Vec<PathBuf>,
+                                    completed: &mut usize,
+                                    deleted_count: &mut usize,
+                                    freed_bytes: &mut u64,
+                                    skipped: &mut Vec<String>,
+                                    cancelled: &mut bool,
+                                    on_progress: &mut dyn FnMut(CleanupProgress)| {
+                if batch.is_empty() {
+                    return;
+                }
+                if cancel_flag.load(Ordering::Relaxed) {
+                    *cancelled = true;
+                    batch.clear();
+                    return;
+                }
+
+                let first = &batch[0];
+                let first_str = first.to_string_lossy().to_string();
+                let first_name = path_display_name(first);
+                let batch_len = batch.len();
+                let batch_bytes: u64 = batch
+                    .iter()
+                    .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+                    .sum();
+
+                on_progress(make_cleanup_progress(
+                    cleanup_id,
+                    "deleting",
+                    "recycle_bin",
+                    &first_str,
+                    *completed,
+                    total,
+                    *deleted_count,
+                    *freed_bytes,
+                    skipped.len(),
+                    format!(
+                        "Đang chuyển lô {} tệp vào Recycle Bin ({})...",
+                        batch_len, first_name
+                    ),
+                    "info",
+                    false,
+                ));
+
+                match trash::delete_all(batch.iter()) {
+                    Ok(()) => {
+                        *deleted_count += batch_len;
+                        *freed_bytes = freed_bytes.saturating_add(batch_bytes);
+                        *completed += batch_len;
+                        on_progress(make_cleanup_progress(
+                            cleanup_id,
+                            "deleting",
+                            "recycle_bin",
+                            &first_str,
+                            *completed,
+                            total,
+                            *deleted_count,
+                            *freed_bytes,
+                            skipped.len(),
+                            format!("Đã chuyển {} tệp vào Recycle Bin", batch_len),
+                            "success",
+                            false,
+                        ));
+                    }
+                    Err(_) => {
+                        for f in batch.iter() {
+                            if cancel_flag.load(Ordering::Relaxed) {
+                                *cancelled = true;
+                                break;
+                            }
+                            let f_str = f.to_string_lossy().to_string();
+                            let f_name = path_display_name(f);
+                            let f_sz = fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+                            match trash::delete(f) {
+                                Ok(()) => {
+                                    *deleted_count += 1;
+                                    *freed_bytes = freed_bytes.saturating_add(f_sz);
+                                }
+                                Err(e) => {
+                                    skipped.push(format!("{} ({})", f_str, e));
+                                    on_progress(make_cleanup_progress(
+                                        cleanup_id,
+                                        "deleting",
+                                        "skip",
+                                        &f_str,
+                                        *completed,
+                                        total,
+                                        *deleted_count,
+                                        *freed_bytes,
+                                        skipped.len(),
+                                        format!(
+                                            "Không thể chuyển vào Recycle Bin: {} ({})",
+                                            f_name, e
+                                        ),
+                                        "warn",
+                                        false,
+                                    ));
+                                }
+                            }
+                            *completed += 1;
+                        }
+                    }
+                }
+                batch.clear();
+            };
+
+            for target in targets {
+                if cancel_flag.load(Ordering::Relaxed) {
+                    cancelled = true;
+                    break;
+                }
+
+                if target.is_dir() {
+                    flush_file_batch(
+                        &mut file_batch,
+                        &mut completed,
+                        &mut deleted_count,
+                        &mut freed_bytes,
+                        &mut skipped,
+                        &mut cancelled,
+                        &mut on_progress,
+                    );
+                    if cancelled || cancel_flag.load(Ordering::Relaxed) {
+                        cancelled = true;
+                        break;
+                    }
+
+                    let t_str = target.to_string_lossy().to_string();
+                    let t_name = path_display_name(&target);
+
+                    on_progress(make_cleanup_progress(
+                        cleanup_id,
+                        "deleting",
+                        "scan",
+                        &t_str,
+                        completed,
+                        total,
+                        deleted_count,
+                        freed_bytes,
+                        skipped.len(),
+                        format!("Đang tính dung lượng thư mục: {}...", t_name),
+                        "info",
+                        false,
+                    ));
+
+                    let sz = dir_size_and_count(&target).0;
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        cancelled = true;
+                        break;
+                    }
+
+                    on_progress(make_cleanup_progress(
+                        cleanup_id,
+                        "deleting",
+                        "recycle_bin",
+                        &t_str,
+                        completed,
+                        total,
+                        deleted_count,
+                        freed_bytes,
+                        skipped.len(),
+                        format!(
+                            "Đang chuyển thư mục vào Recycle Bin (Windows Shell): {}...",
+                            t_name
+                        ),
+                        "info",
+                        false,
+                    ));
+
+                    match trash::delete(&target) {
+                        Ok(()) => {
+                            deleted_count += 1;
+                            freed_bytes = freed_bytes.saturating_add(sz);
+                            completed += 1;
+                            on_progress(make_cleanup_progress(
+                                cleanup_id,
+                                "deleting",
+                                "recycle_bin",
+                                &t_str,
+                                completed,
+                                total,
+                                deleted_count,
+                                freed_bytes,
+                                skipped.len(),
+                                format!("Đã chuyển thư mục vào Recycle Bin: {}", t_name),
+                                "success",
+                                false,
+                            ));
+                        }
+                        Err(e) => {
+                            completed += 1;
+                            skipped.push(format!("{} ({})", t_str, e));
+                            on_progress(make_cleanup_progress(
+                                cleanup_id,
+                                "deleting",
+                                "skip",
+                                &t_str,
+                                completed,
+                                total,
+                                deleted_count,
+                                freed_bytes,
+                                skipped.len(),
+                                format!("Bỏ qua thư mục (đang khóa/lỗi): {}", t_name),
+                                "warn",
+                                false,
+                            ));
+                        }
+                    }
+                } else {
+                    file_batch.push(target);
+                    if file_batch.len() >= RECYCLE_BATCH_SIZE {
+                        flush_file_batch(
+                            &mut file_batch,
+                            &mut completed,
+                            &mut deleted_count,
+                            &mut freed_bytes,
+                            &mut skipped,
+                            &mut cancelled,
+                            &mut on_progress,
+                        );
+                        if cancelled {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if !cancelled {
+                flush_file_batch(
+                    &mut file_batch,
+                    &mut completed,
+                    &mut deleted_count,
+                    &mut freed_bytes,
+                    &mut skipped,
+                    &mut cancelled,
+                    &mut on_progress,
+                );
+            }
+        }
+    }
+
+    let final_phase = if cancelled { "cancelled" } else { "done" };
+    let final_level = if cancelled { "warn" } else { "success" };
+    let final_msg = if cancelled {
+        format!(
+            "Đã dừng dọn dẹp: đã xử lý {} mục, bỏ qua {} mục",
+            deleted_count,
+            skipped.len()
+        )
     } else {
-        fs::metadata(target).map(|m| m.len()).unwrap_or(0)
+        format!(
+            "Hoàn tất dọn dẹp: đã xóa {} mục, bỏ qua {} mục",
+            deleted_count,
+            skipped.len()
+        )
     };
 
-    if permanent {
-        if target.is_dir() {
-            fs::remove_dir_all(target).map_err(|e| e.to_string())?;
-        } else {
-            fs::remove_file(target).map_err(|e| e.to_string())?;
-        }
-    } else {
-        trash::delete(target).map_err(|e| e.to_string())?;
+    on_progress(make_cleanup_progress(
+        cleanup_id,
+        final_phase,
+        "info",
+        "",
+        completed,
+        total,
+        deleted_count,
+        freed_bytes,
+        skipped.len(),
+        final_msg,
+        final_level,
+        true,
+    ));
+
+    CleanupResult {
+        deleted_count,
+        freed_bytes,
+        skipped,
+        cancelled,
     }
-    Ok(size)
 }
 
 #[tauri::command]
 pub async fn cleanup_disk_items(
+    app: AppHandle,
+    state: State<'_, DiskAnalyzerManager>,
+    cleanup_id: String,
     paths: Vec<String>,
     permanent: bool,
 ) -> Result<CleanupResult, String> {
-    tokio::task::spawn_blocking(move || {
-        let mut deleted_count = 0usize;
-        let mut freed_bytes = 0u64;
-        let mut skipped = Vec::new();
-
-        for p_str in paths {
-            let p = Path::new(&p_str);
-            if !p.exists() {
-                continue;
-            }
-            if is_protected_path(p) {
-                skipped.push(format!("{} (Được bảo vệ hệ thống)", p_str));
-                continue;
-            }
-
-            if p.is_dir() {
-                // Clean children inside cache/temp folders so locked files don't abort everything
-                let Ok(entries) = fs::read_dir(p) else {
-                    skipped.push(format!("{} (Không có quyền đọc)", p_str));
-                    continue;
-                };
-                for child_res in entries {
-                    let Ok(child) = child_res else {
-                        continue;
-                    };
-                    let cp = child.path();
-                    if is_protected_path(&cp) {
-                        continue;
-                    }
-                    match delete_single_target(&cp, permanent) {
-                        Ok(sz) => {
-                            deleted_count += 1;
-                            freed_bytes = freed_bytes.saturating_add(sz);
-                        }
-                        Err(_) => {
-                            skipped.push(cp.to_string_lossy().to_string());
-                        }
-                    }
-                }
-            } else {
-                match delete_single_target(p, permanent) {
-                    Ok(sz) => {
-                        deleted_count += 1;
-                        freed_bytes = freed_bytes.saturating_add(sz);
-                    }
-                    Err(_) => {
-                        skipped.push(p_str);
-                    }
-                }
-            }
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut map = state.active_cleanups.lock().map_err(|e| e.to_string())?;
+        if let Some(prev) = map.insert(cleanup_id.clone(), cancel_flag.clone()) {
+            prev.store(true, Ordering::Relaxed);
         }
+    }
 
-        Ok(CleanupResult {
-            deleted_count,
-            freed_bytes,
-            skipped,
+    let cid = cleanup_id.clone();
+    let app_clone = app.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        cleanup_disk_items_sync(&cid, paths, permanent, &cancel_flag, |progress| {
+            let _ = app_clone.emit("cleanup-progress", progress);
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string());
+
+    if let Ok(mut map) = state.active_cleanups.lock() {
+        map.remove(&cleanup_id);
+    }
+
+    res
 }
 
 #[cfg(test)]
@@ -1033,26 +1576,70 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-    #[tokio::test]
-    async fn test_cleanup_rejects_protected_and_deletes_temp() {
+    #[test]
+    fn test_cleanup_rejects_protected_and_deletes_temp() {
         let root = make_temp_dir("cleanup");
         let junk = root.join("old.tmp");
         fs::write(&junk, vec![9u8; 1024]).unwrap();
 
-        let res = cleanup_disk_items(
+        let cancel = AtomicBool::new(false);
+        let mut events = Vec::new();
+        let res = cleanup_disk_items_sync(
+            "test-clean-1",
             vec![
                 "C:\\Windows\\System32\\cmd.exe".to_string(),
                 junk.to_string_lossy().to_string(),
             ],
             true,
-        )
-        .await
-        .unwrap();
+            &cancel,
+            |p| events.push(p),
+        );
 
+        assert!(!res.cancelled);
         assert_eq!(res.deleted_count, 1);
         assert_eq!(res.freed_bytes, 1024);
         assert_eq!(res.skipped.len(), 1);
         assert!(!junk.exists());
+        assert!(events.last().map(|e| e.done).unwrap_or(false));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn test_cleanup_permanent_nested_dir_and_cancel() {
+        let root = make_temp_dir("cleanup_nested");
+        let nested = root.join("cache_dir").join("sub");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("a.bin"), vec![1u8; 2048]).unwrap();
+        fs::write(nested.join("b.bin"), vec![2u8; 1024]).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let res = cleanup_disk_items_sync(
+            "test-clean-2",
+            vec![root.to_string_lossy().to_string()],
+            true,
+            &cancel,
+            |_| {},
+        );
+        assert!(!res.cancelled);
+        assert_eq!(res.deleted_count, 2);
+        assert_eq!(res.freed_bytes, 3072);
+        assert!(!root.join("cache_dir").exists());
+
+        // Pre-set cancel flag should stop immediately without deleting
+        let keep = root.join("keep.tmp");
+        fs::write(&keep, vec![3u8; 512]).unwrap();
+        let cancel_now = AtomicBool::new(true);
+        let res_cancel = cleanup_disk_items_sync(
+            "test-clean-3",
+            vec![keep.to_string_lossy().to_string()],
+            true,
+            &cancel_now,
+            |_| {},
+        );
+        assert!(res_cancel.cancelled);
+        assert_eq!(res_cancel.deleted_count, 0);
+        assert!(keep.exists());
 
         fs::remove_dir_all(&root).unwrap();
     }

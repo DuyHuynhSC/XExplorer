@@ -169,10 +169,27 @@ pub struct DiskAnalysisReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleanupProgress {
+    pub cleanup_id: String,
+    pub phase: String,        // "preparing" | "deleting" | "done" | "cancelled"
+    pub action: String,       // "scan" | "recycle_bin" | "remove_file" | "remove_dir" | "skip" | "info"
+    pub current_path: String,
+    pub completed: usize,
+    pub total: usize,
+    pub deleted_count: usize,
+    pub freed_bytes: u64,
+    pub skipped_count: usize,
+    pub message: String,
+    pub level: String,        // "info" | "success" | "warn" | "error"
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CleanupResult {
     pub deleted_count: usize,
     pub freed_bytes: u64,
     pub skipped: Vec<String>,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

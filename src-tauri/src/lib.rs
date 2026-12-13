@@ -142,6 +142,7 @@ pub fn run() {
             disk_analyzer::start_disk_analysis,
             disk_analyzer::cancel_disk_analysis,
             disk_analyzer::cleanup_disk_items,
+            disk_analyzer::cancel_cleanup,
             system_updater::check_app_updates,
             system_updater::upgrade_apps,
             system_updater::check_driver_updates,
