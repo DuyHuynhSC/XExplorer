@@ -213,12 +213,14 @@ export const tauriApi = {
     rightPath: string | null,
     ignoreWhitespace: boolean,
     maxBytes?: number,
+    encoding?: string,
   ) =>
     invoke<FileDiffResult>('compute_file_diff', {
       leftPath,
       rightPath,
       ignoreWhitespace,
       maxBytes: maxBytes ?? null,
+      encoding: encoding ?? null,
     }),
 
   syncDiffFiles: (items: SyncDiffItem[]) =>

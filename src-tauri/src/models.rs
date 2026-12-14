@@ -370,6 +370,8 @@ pub struct FileDiffResult {
     pub message: Option<String>,
     pub left_size: u64,
     pub right_size: u64,
+    pub left_encoding: Option<String>,
+    pub right_encoding: Option<String>,
     pub stats: FileDiffStats,
     pub lines: Vec<DiffLine>,
 }

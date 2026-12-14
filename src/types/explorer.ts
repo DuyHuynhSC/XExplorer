@@ -440,6 +440,8 @@ export interface FileDiffResult {
   message: string | null;
   left_size: number;
   right_size: number;
+  left_encoding?: string | null;
+  right_encoding?: string | null;
   stats: FileDiffStats;
   lines: DiffLine[];
 }

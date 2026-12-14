@@ -864,8 +864,7 @@ pub fn read_file_preview(path: String, max_bytes: Option<usize>) -> Result<FileP
     let n = file.read(&mut buf).map_err(|e| format!("Lỗi đọc tệp: {}", e))?;
     buf.truncate(n);
 
-    let check_len = n.min(8192);
-    if buf[..check_len].contains(&0) {
+    if crate::folder_diff::is_likely_binary(&buf) {
         return Ok(FilePreview {
             kind: "binary".to_string(),
             content: None,
@@ -875,7 +874,7 @@ pub fn read_file_preview(path: String, max_bytes: Option<usize>) -> Result<FileP
         });
     }
 
-    let text = String::from_utf8_lossy(&buf).to_string();
+    let (text, _) = crate::folder_diff::decode_text_auto(&buf, None);
     let line_count = text.lines().count();
 
     Ok(FilePreview {

@@ -377,9 +377,91 @@ pub fn compare_directories(
     })
 }
 
-fn is_binary_bytes(bytes: &[u8]) -> bool {
+pub fn is_likely_binary(bytes: &[u8]) -> bool {
+    // Kiểm tra UTF-16 BOM trước vì UTF-16 chứa nhiều byte 0x00
+    let is_utf16_le = bytes.len() >= 2
+        && bytes[0] == 0xFF
+        && bytes[1] == 0xFE
+        && !(bytes.len() >= 4 && bytes[2] == 0x00 && bytes[3] == 0x00);
+    let is_utf16_be = bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF;
+    if is_utf16_le || is_utf16_be {
+        return false;
+    }
     let check_len = bytes.len().min(8192);
     bytes[..check_len].contains(&0)
+}
+
+fn count_cjk_chars(s: &str) -> (usize, usize) {
+    let mut errors = 0usize;
+    let mut jp_chars = 0usize;
+    for ch in s.chars() {
+        if ch == '\u{FFFD}' {
+            errors += 1;
+        } else if ('\u{3040}'..='\u{309F}').contains(&ch)
+            || ('\u{30A0}'..='\u{30FF}').contains(&ch)
+            || ('\u{4E00}'..='\u{9FFF}').contains(&ch)
+            || ('\u{FF00}'..='\u{FFEF}').contains(&ch)
+        {
+            jp_chars += 1;
+        }
+    }
+    (errors, jp_chars)
+}
+
+pub fn decode_text_auto(bytes: &[u8], forced_encoding: Option<&str>) -> (String, String) {
+    if bytes.is_empty() {
+        return (String::new(), "UTF-8".to_string());
+    }
+
+    if let Some(label) = forced_encoding.map(str::trim).filter(|s| !s.is_empty() && *s != "auto") {
+        let lower = label.to_lowercase();
+        let normalized = match lower.as_str() {
+            "utf8" | "utf-8" => "utf-8",
+            "sjis" | "shift-jis" | "shift_jis" | "cp932" => "shift_jis",
+            "eucjp" | "euc-jp" => "euc-jp",
+            "utf16le" | "utf-16le" => "utf-16le",
+            "utf16be" | "utf-16be" => "utf-16be",
+            "iso-2022-jp" => "iso-2022-jp",
+            other => other,
+        };
+        if let Some(enc) = encoding_rs::Encoding::for_label(normalized.as_bytes()) {
+            let (cow, _, _) = enc.decode(bytes);
+            return (cow.into_owned(), enc.name().to_string());
+        }
+    }
+
+    if let Some((enc, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
+        let (cow, _) = enc.decode_without_bom_handling(&bytes[bom_len..]);
+        let name = match enc.name() {
+            "UTF-8" => "UTF-8 BOM",
+            "UTF-16LE" => "UTF-16 LE",
+            "UTF-16BE" => "UTF-16 BE",
+            other => other,
+        };
+        return (cow.into_owned(), name.to_string());
+    }
+
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return (s.to_string(), "UTF-8".to_string());
+    }
+
+    if bytes.windows(2).any(|w| w == [0x1B, 0x24] || w == [0x1B, 0x28]) {
+        let (cow, _, had_errors) = encoding_rs::ISO_2022_JP.decode(bytes);
+        if !had_errors {
+            return (cow.into_owned(), "ISO-2022-JP".to_string());
+        }
+    }
+
+    let (sjis_cow, _, _) = encoding_rs::SHIFT_JIS.decode(bytes);
+    let (euc_cow, _, _) = encoding_rs::EUC_JP.decode(bytes);
+    let (sjis_err, sjis_jp) = count_cjk_chars(&sjis_cow);
+    let (euc_err, euc_jp) = count_cjk_chars(&euc_cow);
+
+    if euc_err < sjis_err || (euc_err == sjis_err && euc_jp > sjis_jp + 2) {
+        (euc_cow.into_owned(), "EUC-JP".to_string())
+    } else {
+        (sjis_cow.into_owned(), "Shift-JIS".to_string())
+    }
 }
 
 fn normalize_ws(s: &str) -> String {
@@ -674,6 +756,7 @@ pub async fn compute_file_diff(
     right_path: Option<String>,
     ignore_whitespace: bool,
     max_bytes: Option<u64>,
+    encoding: Option<String>,
 ) -> Result<FileDiffResult, String> {
     let limit = max_bytes.unwrap_or(2 * 1024 * 1024);
     tokio::task::spawn_blocking(move || {
@@ -691,6 +774,8 @@ pub async fn compute_file_diff(
                 )),
                 left_size,
                 right_size,
+                left_encoding: None,
+                right_encoding: None,
                 stats: FileDiffStats {
                     added: 0,
                     removed: 0,
@@ -701,8 +786,8 @@ pub async fn compute_file_diff(
             });
         }
 
-        if (!left_bytes.is_empty() && is_binary_bytes(&left_bytes))
-            || (!right_bytes.is_empty() && is_binary_bytes(&right_bytes))
+        if (!left_bytes.is_empty() && is_likely_binary(&left_bytes))
+            || (!right_bytes.is_empty() && is_likely_binary(&right_bytes))
         {
             return Ok(FileDiffResult {
                 status: "binary".to_string(),
@@ -712,6 +797,8 @@ pub async fn compute_file_diff(
                 ),
                 left_size,
                 right_size,
+                left_encoding: None,
+                right_encoding: None,
                 stats: FileDiffStats {
                     added: 0,
                     removed: 0,
@@ -721,6 +808,11 @@ pub async fn compute_file_diff(
                 lines: Vec::new(),
             });
         }
+
+        let (left_text, left_enc) = decode_text_auto(&left_bytes, encoding.as_deref());
+        let (right_text, right_enc) = decode_text_auto(&right_bytes, encoding.as_deref());
+        let left_encoding = left_path.as_ref().map(|_| left_enc);
+        let right_encoding = right_path.as_ref().map(|_| right_enc);
 
         if left_path.is_some() && right_path.is_some() && left_bytes == right_bytes {
             return Ok(FileDiffResult {
@@ -728,6 +820,8 @@ pub async fn compute_file_diff(
                 message: Some("Nội dung 2 tệp giống hệt nhau.".to_string()),
                 left_size,
                 right_size,
+                left_encoding,
+                right_encoding,
                 stats: FileDiffStats {
                     added: 0,
                     removed: 0,
@@ -738,8 +832,6 @@ pub async fn compute_file_diff(
             });
         }
 
-        let left_text = String::from_utf8_lossy(&left_bytes);
-        let right_text = String::from_utf8_lossy(&right_bytes);
         let left_lines = split_lines_keep_content(&left_text);
         let right_lines = split_lines_keep_content(&right_text);
 
@@ -755,6 +847,8 @@ pub async fn compute_file_diff(
             message: None,
             left_size,
             right_size,
+            left_encoding,
+            right_encoding,
             stats,
             lines,
         })
@@ -889,5 +983,39 @@ mod tests {
         assert_eq!(fs::read_to_string(&dst).unwrap(), "synced content");
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn test_decode_japanese_encodings() {
+        let sample = "部門情報登録_システムパス設定\r\n日本語テスト";
+
+        // Shift-JIS
+        let (sjis_bytes, _, _) = encoding_rs::SHIFT_JIS.encode(sample);
+        assert!(!is_likely_binary(&sjis_bytes));
+        let (decoded_sjis, enc_sjis) = decode_text_auto(&sjis_bytes, None);
+        assert_eq!(decoded_sjis, sample);
+        assert_eq!(enc_sjis, "Shift-JIS");
+
+        // EUC-JP
+        let (euc_bytes, _, _) = encoding_rs::EUC_JP.encode(sample);
+        assert!(!is_likely_binary(&euc_bytes));
+        let (decoded_euc, enc_euc) = decode_text_auto(&euc_bytes, None);
+        assert_eq!(decoded_euc, sample);
+        assert_eq!(enc_euc, "EUC-JP");
+
+        // UTF-16 LE with BOM
+        let mut utf16_bytes = vec![0xFFu8, 0xFEu8];
+        for unit in sample.encode_utf16() {
+            utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert!(!is_likely_binary(&utf16_bytes));
+        let (decoded_u16, enc_u16) = decode_text_auto(&utf16_bytes, None);
+        assert_eq!(decoded_u16, sample);
+        assert_eq!(enc_u16, "UTF-16 LE");
+
+        // UTF-8
+        let (decoded_u8, enc_u8) = decode_text_auto(sample.as_bytes(), None);
+        assert_eq!(decoded_u8, sample);
+        assert_eq!(enc_u8, "UTF-8");
     }
 }

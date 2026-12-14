@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronUp,
   Columns2,
@@ -26,6 +27,7 @@ interface FileDiffViewerProps {
   entry: FolderDiffEntry | null;
   ignoreWhitespace: boolean;
   onAskAi: (leftPath: string, rightPath: string) => void;
+  onBackToTree?: () => void;
 }
 
 function renderInlineTokens(tokens: InlineToken[], highlightClass: string) {
@@ -44,6 +46,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   entry,
   ignoreWhitespace,
   onAskAi,
+  onBackToTree,
 }) => {
   const [loading, setLoading] = useState(false);
   const [diffResult, setDiffResult] = useState<FileDiffResult | null>(null);
@@ -53,6 +56,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [activeHunk, setActiveHunk] = useState(0);
   const [maxBytesOverride, setMaxBytesOverride] = useState<number | undefined>(undefined);
+  const [encoding, setEncoding] = useState<string>('auto');
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -60,6 +64,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     setMaxBytesOverride(undefined);
     setExpandedGroups(new Set());
     setActiveHunk(0);
+    setEncoding('auto');
   }, [entry?.rel_path]);
 
   useEffect(() => {
@@ -78,6 +83,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
         entry.right_path,
         ignoreWhitespace,
         maxBytesOverride,
+        encoding,
       )
       .then((res) => {
         if (!cancelled) {
@@ -98,7 +104,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [entry, ignoreWhitespace, maxBytesOverride]);
+  }, [entry, ignoreWhitespace, maxBytesOverride, encoding]);
 
   const sideRows = useMemo(() => {
     if (!diffResult || diffResult.lines.length === 0) return [];
@@ -193,7 +199,18 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
         }}
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono font-medium truncate text-[var(--text-primary)]" title={entry.rel_path}>
+          {onBackToTree && (
+            <button
+              type="button"
+              onClick={onBackToTree}
+              title="Quay lại Cây thư mục"
+              className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] font-medium cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3 h-3" />
+              <span>Cây thư mục</span>
+            </button>
+          )}
+          <span className="font-mono-cjk font-medium truncate text-[var(--text-primary)]" title={entry.rel_path}>
             {entry.rel_path}
           </span>
           {diffResult && diffResult.status === 'ok' && (
@@ -206,9 +223,30 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
               </span>
             </div>
           )}
+          {diffResult && (diffResult.left_encoding || diffResult.right_encoding) && (
+            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-secondary)] shrink-0">
+              {diffResult.left_encoding && diffResult.right_encoding && diffResult.left_encoding !== diffResult.right_encoding
+                ? `${diffResult.left_encoding} | ${diffResult.right_encoding}`
+                : diffResult.left_encoding || diffResult.right_encoding}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <select
+            value={encoding}
+            onChange={(e) => setEncoding(e.target.value)}
+            title="Chọn bảng mã (Encoding)"
+            className="px-1.5 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-primary)] text-[11px]"
+          >
+            <option value="auto">Mã hóa: Tự động</option>
+            <option value="utf-8">UTF-8</option>
+            <option value="shift_jis">Shift-JIS (Nhật)</option>
+            <option value="utf-16le">UTF-16 LE</option>
+            <option value="utf-16be">UTF-16 BE</option>
+            <option value="euc-jp">EUC-JP (Nhật)</option>
+            <option value="iso-2022-jp">ISO-2022-JP</option>
+          </select>
           {hunkDisplayIndices.length > 0 && (
             <div className="flex items-center gap-0.5 bg-[var(--bg-muted)] border border-[var(--border-subtle)] rounded px-1 py-0.5">
               <button
@@ -372,7 +410,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
         )}
 
         {!loading && !error && diffResult?.status === 'ok' && (
-          <div ref={scrollRef} className="h-full overflow-auto font-mono text-[12px] leading-[22px]">
+          <div ref={scrollRef} className="h-full overflow-auto font-mono-cjk text-[12px] leading-[22px]">
             <div
               style={{
                 height: `${virtualizer.getTotalSize()}px`,
