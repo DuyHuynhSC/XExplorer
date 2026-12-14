@@ -32,10 +32,16 @@ describe('format path utilities', () => {
     ]);
   });
 
-  it('classifies Office document extensions as document', () => {
+  it('classifies Office document and C#/VB.NET/Oracle SQL code extensions', () => {
     expect(getFileCategory('xlsm', false)).toBe('document');
     expect(getFileCategory('xlsb', false)).toBe('document');
     expect(getFileCategory('docx', false)).toBe('document');
     expect(getFileCategory('pptx', false)).toBe('document');
+    expect(getFileCategory('cs', false)).toBe('code');
+    expect(getFileCategory('vb', false)).toBe('code');
+    expect(getFileCategory('sql', false)).toBe('code');
+    expect(getFileCategory('pkb', false)).toBe('code');
+    expect(getFileCategory('pks', false)).toBe('code');
+    expect(getFileCategory('xaml', false)).toBe('code');
   });
 });

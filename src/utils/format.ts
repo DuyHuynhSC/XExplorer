@@ -26,7 +26,10 @@ const DOC_EXTS = new Set([
 ]);
 const CODE_EXTS = new Set([
   'rs', 'ts', 'tsx', 'js', 'jsx', 'py', 'go', 'java', 'c', 'cpp', 'h', 'hpp',
-  'cs', 'json', 'toml', 'yaml', 'yml', 'xml', 'html', 'css', 'scss', 'sql', 'sh', 'ps1', 'bat',
+  'cs', 'csx', 'razor', 'cshtml', 'csproj', 'sln', 'xaml', 'config', 'resx', 'props', 'targets',
+  'vb', 'vbs', 'vbproj', 'bas', 'cls', 'frm', 'vbhtml',
+  'sql', 'pks', 'pkb', 'pls', 'plb', 'prc', 'fnc', 'trg', 'vw', 'typ', 'ddl', 'dml', 'plsql',
+  'json', 'toml', 'yaml', 'yml', 'xml', 'html', 'css', 'scss', 'sh', 'ps1', 'bat', 'cmd',
 ]);
 const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso']);
 const EXEC_EXTS = new Set(['exe', 'msi', 'bat', 'cmd', 'ps1', 'appx']);

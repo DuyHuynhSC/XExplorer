@@ -9,6 +9,7 @@ import type {
   FileOpProgress,
   FilterCriteria,
   FilterPreset,
+  FolderDiffHistoryItem,
   LayoutNode,
   LayoutPreset,
   PaneNode,
@@ -17,6 +18,13 @@ import type {
   ToastItem,
   WorkspaceConfig,
 } from '../types/explorer';
+import {
+  clearDiffHistory,
+  removeDiffHistoryItem,
+  sortDiffHistory,
+  togglePinDiffHistory,
+  upsertDiffHistory,
+} from '../utils/diffHistory';
 import { getBaseName, getParentPath } from '../utils/format';
 import {
   closePane,
@@ -136,6 +144,7 @@ interface ExplorerStore {
   folderDiffOpen: boolean;
   folderDiffLeft: string;
   folderDiffRight: string;
+  folderDiffHistory: FolderDiffHistoryItem[];
 
   initialize: () => Promise<void>;
   setActivePane: (paneId: string) => void;
@@ -203,6 +212,15 @@ interface ExplorerStore {
   closeAiDiff: () => void;
   openFolderDiff: (left?: string, right?: string) => void;
   closeFolderDiff: () => void;
+  saveFolderDiffHistory: (
+    item: Omit<FolderDiffHistoryItem, 'id' | 'pinned'> & {
+      name?: string;
+      pinned?: boolean;
+    },
+  ) => void;
+  togglePinFolderDiffHistory: (id: string, customName?: string) => void;
+  deleteFolderDiffHistory: (id: string) => void;
+  clearFolderDiffHistory: (includePinned?: boolean) => void;
 }
 
 const initialLayout = createPresetLayout('dual-v', 'C:\\');
@@ -272,17 +290,19 @@ export const useExplorerStore = create<ExplorerStore>()(
     folderDiffOpen: false,
     folderDiffLeft: '',
     folderDiffRight: '',
+    folderDiffHistory: [],
 
     initialize: async () => {
       if (get().initialized) return;
       if (isTauri()) {
         try {
-          const [sessionRaw, wsRaw, presetsRaw, aiRaw, profilesRaw] = await Promise.all([
+          const [sessionRaw, wsRaw, presetsRaw, aiRaw, profilesRaw, diffHistoryRaw] = await Promise.all([
             tauriApi.loadAppData('session'),
             tauriApi.loadAppData('workspaces'),
             tauriApi.loadAppData('filter_presets'),
             tauriApi.loadAppData('ai_config'),
             tauriApi.loadAppData('ai_profiles'),
+            tauriApi.loadAppData('diff_history'),
           ]);
 
           set((s) => {
@@ -344,6 +364,16 @@ export const useExplorerStore = create<ExplorerStore>()(
               try {
                 const parsed = JSON.parse(profilesRaw) as AiProfile[];
                 if (Array.isArray(parsed)) s.aiProfiles = parsed;
+              } catch {
+                // Ignore
+              }
+            }
+            if (diffHistoryRaw) {
+              try {
+                const parsed = JSON.parse(diffHistoryRaw) as FolderDiffHistoryItem[];
+                if (Array.isArray(parsed)) {
+                  s.folderDiffHistory = sortDiffHistory(parsed);
+                }
               } catch {
                 // Ignore
               }
@@ -999,6 +1029,54 @@ export const useExplorerStore = create<ExplorerStore>()(
     closeFolderDiff: () => {
       set((s) => {
         s.folderDiffOpen = false;
+      });
+    },
+
+    saveFolderDiffHistory: (item) => {
+      set((s) => {
+        const next = upsertDiffHistory(s.folderDiffHistory, item);
+        s.folderDiffHistory = next;
+        if (isTauri()) {
+          tauriApi
+            .saveAppData('diff_history', JSON.stringify(next))
+            .catch(() => {});
+        }
+      });
+    },
+
+    togglePinFolderDiffHistory: (id, customName) => {
+      set((s) => {
+        const next = togglePinDiffHistory(s.folderDiffHistory, id, customName);
+        s.folderDiffHistory = next;
+        if (isTauri()) {
+          tauriApi
+            .saveAppData('diff_history', JSON.stringify(next))
+            .catch(() => {});
+        }
+      });
+    },
+
+    deleteFolderDiffHistory: (id) => {
+      set((s) => {
+        const next = removeDiffHistoryItem(s.folderDiffHistory, id);
+        s.folderDiffHistory = next;
+        if (isTauri()) {
+          tauriApi
+            .saveAppData('diff_history', JSON.stringify(next))
+            .catch(() => {});
+        }
+      });
+    },
+
+    clearFolderDiffHistory: (includePinned = false) => {
+      set((s) => {
+        const next = clearDiffHistory(s.folderDiffHistory, includePinned);
+        s.folderDiffHistory = next;
+        if (isTauri()) {
+          tauriApi
+            .saveAppData('diff_history', JSON.stringify(next))
+            .catch(() => {});
+        }
       });
     },
   })),

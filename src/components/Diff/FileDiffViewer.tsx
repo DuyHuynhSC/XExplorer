@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronUp,
+  Code2,
   Columns2,
   ExternalLink,
   FileCode2,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import type { FileDiffResult, FolderDiffEntry } from '../../types/explorer';
+import { highlightSingleLine, resolveHighlightLanguage } from '../../utils/codeHighlight';
 import {
   buildSideBySideRows,
   collapseEqualRows,
@@ -57,6 +59,12 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   const [activeHunk, setActiveHunk] = useState(0);
   const [maxBytesOverride, setMaxBytesOverride] = useState<number | undefined>(undefined);
   const [encoding, setEncoding] = useState<string>('auto');
+  const [syntaxHighlight, setSyntaxHighlight] = useState(true);
+
+  const langInfo = useMemo(
+    () => (entry ? resolveHighlightLanguage(entry.extension) : null),
+    [entry?.extension],
+  );
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -230,9 +238,29 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                 : diffResult.left_encoding || diffResult.right_encoding}
             </span>
           )}
+          {langInfo && (
+            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-[10px] text-sky-400 font-medium shrink-0">
+              {langInfo.label}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {langInfo && (
+            <button
+              type="button"
+              onClick={() => setSyntaxHighlight((v) => !v)}
+              title="Bật/tắt tô màu cú pháp"
+              className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                syntaxHighlight
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                  : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              <span>Màu cú pháp</span>
+            </button>
+          )}
           <select
             value={encoding}
             onChange={(e) => setEncoding(e.target.value)}
@@ -489,9 +517,22 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                           {r.leftType === 'removed' ? '-' : ''}
                         </span>
                         <pre className="flex-1 min-w-0 whitespace-pre overflow-hidden text-ellipsis pr-2">
-                          {inline
-                            ? renderInlineTokens(inline.left, 'bg-rose-500/35')
-                            : (r.leftText ?? '')}
+                          {inline ? (
+                            renderInlineTokens(inline.left, 'bg-rose-500/35')
+                          ) : syntaxHighlight && langInfo && r.leftText ? (
+                            <span
+                              dangerouslySetInnerHTML={{
+                                __html:
+                                  highlightSingleLine(r.leftText, langInfo.language) ??
+                                  r.leftText
+                                    .replace(/&/g, '&amp;')
+                                    .replace(/</g, '&lt;')
+                                    .replace(/>/g, '&gt;'),
+                              }}
+                            />
+                          ) : (
+                            r.leftText ?? ''
+                          )}
                         </pre>
                       </div>
 
@@ -512,9 +553,22 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                           {r.rightType === 'added' ? '+' : ''}
                         </span>
                         <pre className="flex-1 min-w-0 whitespace-pre overflow-hidden text-ellipsis pr-2">
-                          {inline
-                            ? renderInlineTokens(inline.right, 'bg-emerald-500/35')
-                            : (r.rightText ?? '')}
+                          {inline ? (
+                            renderInlineTokens(inline.right, 'bg-emerald-500/35')
+                          ) : syntaxHighlight && langInfo && r.rightText ? (
+                            <span
+                              dangerouslySetInnerHTML={{
+                                __html:
+                                  highlightSingleLine(r.rightText, langInfo.language) ??
+                                  r.rightText
+                                    .replace(/&/g, '&amp;')
+                                    .replace(/</g, '&lt;')
+                                    .replace(/>/g, '&gt;'),
+                              }}
+                            />
+                          ) : (
+                            r.rightText ?? ''
+                          )}
                         </pre>
                       </div>
                     </div>
@@ -589,7 +643,20 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                       {line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}
                     </span>
                     <pre className="flex-1 min-w-0 whitespace-pre overflow-hidden text-ellipsis pr-2">
-                      {line.text}
+                      {syntaxHighlight && langInfo && line.text ? (
+                        <span
+                          dangerouslySetInnerHTML={{
+                            __html:
+                              highlightSingleLine(line.text, langInfo.language) ??
+                              line.text
+                                .replace(/&/g, '&amp;')
+                                .replace(/</g, '&lt;')
+                                .replace(/>/g, '&gt;'),
+                          }}
+                        />
+                      ) : (
+                        line.text
+                      )}
                     </pre>
                   </div>
                 );

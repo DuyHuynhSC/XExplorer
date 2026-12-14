@@ -456,3 +456,24 @@ export interface SyncDiffResult {
   succeeded: string[];
   failed: Array<[string, string]>;
 }
+
+export interface FolderDiffHistoryItem {
+  id: string;
+  name?: string;
+  leftDir: string;
+  rightDir: string;
+  recursive: boolean;
+  includeHidden: boolean;
+  compareMode: 'content' | 'quick';
+  ignoreCommonDirs: boolean;
+  ignoreWhitespace: boolean;
+  pinned: boolean;
+  lastComparedAt: number;
+  lastSummary?: {
+    total: number;
+    modified: number;
+    left_only: number;
+    right_only: number;
+    identical: number;
+  };
+}

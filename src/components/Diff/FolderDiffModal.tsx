@@ -15,16 +15,21 @@ import {
   FolderGit2,
   FolderOpen,
   FolderTree,
+  History,
   Loader2,
+  Pin,
+  PinOff,
   Play,
   Search,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type {
   FolderDiffEntry,
+  FolderDiffHistoryItem,
   FolderDiffProgress,
   FolderDiffReport,
   FolderDiffStatus,
@@ -102,7 +107,12 @@ export const FolderDiffModal: React.FC = () => {
     folderDiffOpen,
     folderDiffLeft,
     folderDiffRight,
+    folderDiffHistory,
     closeFolderDiff,
+    saveFolderDiffHistory,
+    togglePinFolderDiffHistory,
+    deleteFolderDiffHistory,
+    clearFolderDiffHistory,
     openAiDiff,
     triggerRefresh,
     pushToast,
@@ -131,6 +141,11 @@ export const FolderDiffModal: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'tree' | string>('tree');
   const [syncing, setSyncing] = useState(false);
 
+  // History popover state
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historySearch, setHistorySearch] = useState('');
+  const [saveSessionName, setSaveSessionName] = useState('');
+
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -145,6 +160,9 @@ export const FolderDiffModal: React.FC = () => {
     setActiveTab('tree');
     setStatusFilter('all');
     setSearchText('');
+    setHistoryOpen(false);
+    setHistorySearch('');
+    setSaveSessionName('');
   }, [folderDiffOpen, folderDiffLeft, folderDiffRight]);
 
   useEffect(() => {
@@ -213,9 +231,17 @@ export const FolderDiffModal: React.FC = () => {
     }
   };
 
-  const handleRunCompare = async () => {
+  const runCompareWithParams = async (params: {
+    left: string;
+    right: string;
+    recursive: boolean;
+    includeHidden: boolean;
+    compareMode: 'content' | 'quick';
+    ignoreCommonDirs: boolean;
+    ignoreWhitespace: boolean;
+  }) => {
     if (!isTauri()) return;
-    if (!leftDir.trim() || !rightDir.trim()) {
+    if (!params.left.trim() || !params.right.trim()) {
       pushToast('error', 'Vui lòng nhập đầy đủ Thư mục Trái và Thư mục Phải');
       return;
     }
@@ -225,12 +251,16 @@ export const FolderDiffModal: React.FC = () => {
     setOpenFileTabs([]);
     setActiveTab('tree');
     try {
-      const res = await tauriApi.startFolderDiff(leftDir.trim(), rightDir.trim(), {
-        recursive,
-        include_hidden: includeHidden,
-        compare_mode: compareMode,
-        ignore_patterns: ignoreCommonDirs ? DEFAULT_IGNORE : [],
-      });
+      const res = await tauriApi.startFolderDiff(
+        params.left.trim(),
+        params.right.trim(),
+        {
+          recursive: params.recursive,
+          include_hidden: params.includeHidden,
+          compare_mode: params.compareMode,
+          ignore_patterns: params.ignoreCommonDirs ? DEFAULT_IGNORE : [],
+        },
+      );
       setReport(res);
       const roots = buildDiffTree(res.entries);
       const changedFolders = collectChangedFolderPaths(roots);
@@ -241,11 +271,93 @@ export const FolderDiffModal: React.FC = () => {
       const firstDiff =
         res.entries.find((e) => e.status !== 'identical') ?? res.entries[0] ?? null;
       setSelectedRowKey(firstDiff ? `file:${firstDiff.rel_path}` : null);
+
+      if (!res.cancelled) {
+        saveFolderDiffHistory({
+          leftDir: params.left.trim(),
+          rightDir: params.right.trim(),
+          recursive: params.recursive,
+          includeHidden: params.includeHidden,
+          compareMode: params.compareMode,
+          ignoreCommonDirs: params.ignoreCommonDirs,
+          ignoreWhitespace: params.ignoreWhitespace,
+          lastComparedAt: Date.now(),
+          lastSummary: {
+            total: res.summary.total,
+            modified: res.summary.modified,
+            left_only: res.summary.left_only,
+            right_only: res.summary.right_only,
+            identical: res.summary.identical,
+          },
+        });
+      }
     } catch (err) {
       pushToast('error', String(err));
     } finally {
       setScanning(false);
     }
+  };
+
+  const handleRunCompare = () =>
+    runCompareWithParams({
+      left: leftDir,
+      right: rightDir,
+      recursive,
+      includeHidden,
+      compareMode,
+      ignoreCommonDirs,
+      ignoreWhitespace,
+    });
+
+  const handleLoadHistoryItem = (item: FolderDiffHistoryItem) => {
+    setLeftDir(item.leftDir);
+    setRightDir(item.rightDir);
+    setRecursive(item.recursive);
+    setIncludeHidden(item.includeHidden);
+    setCompareMode(item.compareMode);
+    setIgnoreCommonDirs(item.ignoreCommonDirs);
+    setIgnoreWhitespace(item.ignoreWhitespace);
+    setHistoryOpen(false);
+    runCompareWithParams({
+      left: item.leftDir,
+      right: item.rightDir,
+      recursive: item.recursive,
+      includeHidden: item.includeHidden,
+      compareMode: item.compareMode,
+      ignoreCommonDirs: item.ignoreCommonDirs,
+      ignoreWhitespace: item.ignoreWhitespace,
+    });
+  };
+
+  const handleSaveCurrentPinned = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!leftDir.trim() || !rightDir.trim()) {
+      pushToast('error', 'Vui lòng nhập đầy đủ 2 đường dẫn trước khi lưu');
+      return;
+    }
+    saveFolderDiffHistory({
+      name: saveSessionName.trim() || undefined,
+      leftDir: leftDir.trim(),
+      rightDir: rightDir.trim(),
+      recursive,
+      includeHidden,
+      compareMode,
+      ignoreCommonDirs,
+      ignoreWhitespace,
+      pinned: true,
+      lastComparedAt: Date.now(),
+      lastSummary: report
+        ? {
+            total: report.summary.total,
+            modified: report.summary.modified,
+            left_only: report.summary.left_only,
+            right_only: report.summary.right_only,
+            identical: report.summary.identical,
+          }
+        : undefined,
+    });
+    setSaveSessionName('');
+    pushToast('success', 'Đã lưu và ghim phiên so sánh');
   };
 
   const handleCancelCompare = () => {
@@ -447,13 +559,168 @@ export const FolderDiffModal: React.FC = () => {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={closeFolderDiff}
-            className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 relative">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((v) => !v)}
+              title="Lịch sử & Phiên đã lưu"
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs cursor-pointer transition-colors ${
+                historyOpen
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                  : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>Lịch sử ({folderDiffHistory.length})</span>
+            </button>
+
+            {historyOpen && (
+              <div
+                className="absolute right-0 top-full mt-1.5 w-[460px] max-w-[90vw] rounded-xl border shadow-2xl z-50 flex flex-col overflow-hidden"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                <div
+                  className="p-2.5 border-b space-y-2"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <form onSubmit={handleSaveCurrentPinned} className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={saveSessionName}
+                      onChange={(e) => setSaveSessionName(e.target.value)}
+                      placeholder="Đặt tên phiên hiện tại (tùy chọn)..."
+                      className="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    <button
+                      type="submit"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--accent)] text-slate-950 text-xs font-semibold cursor-pointer hover:opacity-90 shrink-0"
+                    >
+                      <Pin className="w-3 h-3" />
+                      <span>Lưu & Ghim</span>
+                    </button>
+                  </form>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+                    <input
+                      type="text"
+                      value={historySearch}
+                      onChange={(e) => setHistorySearch(e.target.value)}
+                      placeholder="Tìm trong lịch sử..."
+                      className="w-full pl-7 pr-2 py-1 text-xs rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+
+                <div className="max-h-80 overflow-y-auto divide-y divide-[var(--border-subtle)]/40">
+                  {folderDiffHistory
+                    .filter((h) => {
+                      const q = historySearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        (h.name?.toLowerCase().includes(q) ?? false) ||
+                        h.leftDir.toLowerCase().includes(q) ||
+                        h.rightDir.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((h) => (
+                      <div
+                        key={h.id}
+                        onClick={() => handleLoadHistoryItem(h)}
+                        className="px-3 py-2 hover:bg-[var(--bg-hover)] cursor-pointer flex items-start justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-1.5">
+                            {h.pinned && (
+                              <Pin className="w-3 h-3 text-amber-400 shrink-0" />
+                            )}
+                            <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                              {h.name || `${h.leftDir.split(/[\\/]/).pop()} ↔ ${h.rightDir.split(/[\\/]/).pop()}`}
+                            </span>
+                            <span className="text-[10px] text-[var(--text-muted)] shrink-0 ml-auto">
+                              {formatDateTime(h.lastComparedAt)}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-sky-400 truncate" title={h.leftDir}>
+                            L: {h.leftDir}
+                          </div>
+                          <div className="text-[11px] font-mono text-emerald-400 truncate" title={h.rightDir}>
+                            R: {h.rightDir}
+                          </div>
+                          {h.lastSummary && (
+                            <div className="text-[10px] text-[var(--text-muted)]">
+                              Tổng {h.lastSummary.total} • Khác {h.lastSummary.modified} • Trái {h.lastSummary.left_only} • Phải {h.lastSummary.right_only}
+                            </div>
+                          )}
+                        </div>
+                        <div
+                          className="flex items-center gap-1 shrink-0 pt-0.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => togglePinFolderDiffHistory(h.id)}
+                            title={h.pinned ? 'Bỏ ghim' : 'Ghim phiên này'}
+                            className={`p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer ${
+                              h.pinned ? 'text-amber-400' : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {h.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteFolderDiffHistory(h.id)}
+                            title="Xóa mục này"
+                            className="p-1 rounded hover:bg-[var(--bg-muted)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  {folderDiffHistory.length === 0 && (
+                    <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+                      Chưa có lịch sử so sánh nào
+                    </div>
+                  )}
+                </div>
+
+                {folderDiffHistory.some((h) => !h.pinned) && (
+                  <div
+                    className="px-3 py-2 border-t flex items-center justify-between bg-[var(--bg-app)]"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <span className="text-[10px] text-[var(--text-muted)]">
+                      Mục đã ghim sẽ được giữ lại
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm('Xóa toàn bộ lịch sử chưa ghim?')) {
+                          clearFolderDiffHistory(false);
+                        }
+                      }}
+                      className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Xóa tất cả</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={closeFolderDiff}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Folder Controls */}
@@ -667,11 +934,97 @@ export const FolderDiffModal: React.FC = () => {
 
         {/* Active Tab Body */}
         {!report ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-xs text-[var(--text-muted)] gap-2">
-            <FolderGit2 className="w-10 h-10 opacity-30" />
-            <p>
-              Nhấn <strong>So sánh</strong> để đối chiếu cây thư mục 2 Panel
-            </p>
+          <div className="flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center p-6 gap-5">
+            <div className="flex flex-col items-center text-xs text-[var(--text-muted)] gap-2">
+              <FolderGit2 className="w-10 h-10 opacity-30" />
+              <p>
+                Nhấn <strong>So sánh</strong> để đối chiếu cây thư mục 2 Panel
+              </p>
+            </div>
+
+            {folderDiffHistory.length > 0 && (
+              <div
+                className="w-full max-w-3xl rounded-xl border overflow-hidden"
+                style={{
+                  backgroundColor: 'var(--bg-app)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div
+                  className="px-3.5 py-2 border-b flex items-center justify-between text-xs"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                    <History className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>So sánh gần đây & Đã ghim</span>
+                  </div>
+                  {folderDiffHistory.some((h) => !h.pinned) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm('Xóa toàn bộ lịch sử chưa ghim?')) {
+                          clearFolderDiffHistory(false);
+                        }
+                      }}
+                      className="text-[11px] text-rose-400 hover:underline cursor-pointer"
+                    >
+                      Xóa lịch sử
+                    </button>
+                  )}
+                </div>
+                <div className="divide-y divide-[var(--border-subtle)]/40 max-h-64 overflow-y-auto">
+                  {folderDiffHistory.slice(0, 8).map((h) => (
+                    <div
+                      key={h.id}
+                      onClick={() => handleLoadHistoryItem(h)}
+                      className="px-3.5 py-2 hover:bg-[var(--bg-hover)] cursor-pointer flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 text-xs">
+                          {h.pinned && (
+                            <Pin className="w-3 h-3 text-amber-400 shrink-0" />
+                          )}
+                          <span className="font-medium text-[var(--text-primary)] truncate">
+                            {h.name || `${h.leftDir.split(/[\\/]/).pop()} ↔ ${h.rightDir.split(/[\\/]/).pop()}`}
+                          </span>
+                          {h.lastSummary && (
+                            <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                              ({h.lastSummary.modified} khác, {h.lastSummary.left_only} trái, {h.lastSummary.right_only} phải)
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono text-[var(--text-secondary)] truncate">
+                          {h.leftDir}  ↔  {h.rightDir}
+                        </div>
+                      </div>
+                      <div
+                        className="flex items-center gap-1 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => togglePinFolderDiffHistory(h.id)}
+                          title={h.pinned ? 'Bỏ ghim' : 'Ghim'}
+                          className={`p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer ${
+                            h.pinned ? 'text-amber-400' : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {h.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteFolderDiffHistory(h.id)}
+                          title="Xóa"
+                          className="p-1 rounded hover:bg-[var(--bg-muted)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : activeTab === 'tree' ? (
           <div className="flex-1 min-h-0 flex flex-col">
