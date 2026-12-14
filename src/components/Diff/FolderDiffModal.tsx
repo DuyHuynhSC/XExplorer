@@ -20,7 +20,10 @@ import {
   Pin,
   PinOff,
   Play,
+  Plus,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Square,
   Trash2,
   X,
@@ -46,7 +49,20 @@ import { formatBytes, formatDateTime } from '../../utils/format';
 import { renderFileIcon } from '../Pane/FileList';
 import { FileDiffViewer } from './FileDiffViewer';
 
-const DEFAULT_IGNORE = ['.git', 'node_modules', 'target', 'dist', '.next', '__pycache__'];
+const IGNORE_PRESETS: Array<{ label: string; patterns: string[] }> = [
+  {
+    label: '+ Visual Studio',
+    patterns: ['bin', 'obj', '.vs', 'packages', '*.user', '*.suo', '*.pdb'],
+  },
+  {
+    label: '+ Node / Web',
+    patterns: ['node_modules', 'dist', '.next', 'build'],
+  },
+  {
+    label: '+ Rust / Python',
+    patterns: ['target', '__pycache__', '.venv'],
+  },
+];
 
 function joinPathWin(dir: string, relPath: string): string {
   const base = dir.replace(/[\\/]+$/, '');
@@ -108,11 +124,14 @@ export const FolderDiffModal: React.FC = () => {
     folderDiffLeft,
     folderDiffRight,
     folderDiffHistory,
+    folderDiffIgnorePatterns,
     closeFolderDiff,
     saveFolderDiffHistory,
     togglePinFolderDiffHistory,
     deleteFolderDiffHistory,
     clearFolderDiffHistory,
+    setFolderDiffIgnorePatterns,
+    resetFolderDiffIgnorePatterns,
     openAiDiff,
     triggerRefresh,
     pushToast,
@@ -146,6 +165,10 @@ export const FolderDiffModal: React.FC = () => {
   const [historySearch, setHistorySearch] = useState('');
   const [saveSessionName, setSaveSessionName] = useState('');
 
+  // Dynamic ignore config popover state
+  const [ignoreOpen, setIgnoreOpen] = useState(false);
+  const [newIgnoreInput, setNewIgnoreInput] = useState('');
+
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -163,6 +186,8 @@ export const FolderDiffModal: React.FC = () => {
     setHistoryOpen(false);
     setHistorySearch('');
     setSaveSessionName('');
+    setIgnoreOpen(false);
+    setNewIgnoreInput('');
   }, [folderDiffOpen, folderDiffLeft, folderDiffRight]);
 
   useEffect(() => {
@@ -258,7 +283,7 @@ export const FolderDiffModal: React.FC = () => {
           recursive: params.recursive,
           include_hidden: params.includeHidden,
           compare_mode: params.compareMode,
-          ignore_patterns: params.ignoreCommonDirs ? DEFAULT_IGNORE : [],
+          ignore_patterns: params.ignoreCommonDirs ? folderDiffIgnorePatterns : [],
         },
       );
       setReport(res);
@@ -821,14 +846,142 @@ export const FolderDiffModal: React.FC = () => {
                 />
                 <span>Bỏ qua khoảng trắng</span>
               </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={ignoreCommonDirs}
-                  onChange={(e) => setIgnoreCommonDirs(e.target.checked)}
-                />
-                <span>Bỏ qua .git / node_modules / target</span>
-              </label>
+              <div className="relative flex items-center gap-1">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ignoreCommonDirs}
+                    onChange={(e) => setIgnoreCommonDirs(e.target.checked)}
+                  />
+                  <span>Bỏ qua ({folderDiffIgnorePatterns.length})</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setIgnoreOpen((v) => !v)}
+                  title="Cấu hình danh sách thư mục / tệp bỏ qua (bin, obj, *.pdb...)"
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] cursor-pointer ${
+                    ignoreOpen
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>Cấu hình</span>
+                </button>
+
+                {ignoreOpen && (
+                  <div
+                    className="absolute left-0 top-full mt-1.5 w-[420px] max-w-[90vw] rounded-xl border shadow-2xl z-50 p-3 space-y-2.5"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[var(--text-primary)]">
+                        Danh sách thư mục / tệp bỏ qua
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIgnoreOpen(false)}
+                        className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const added = newIgnoreInput
+                          .split(/[,;\n]+/)
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        if (added.length === 0) return;
+                        setFolderDiffIgnorePatterns([...folderDiffIgnorePatterns, ...added]);
+                        setNewIgnoreInput('');
+                      }}
+                      className="flex gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={newIgnoreInput}
+                        onChange={(e) => setNewIgnoreInput(e.target.value)}
+                        placeholder="VD: bin, obj, .vs, *.pdb, *.user..."
+                        className="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="submit"
+                        className="flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--accent)] text-slate-950 text-xs font-semibold cursor-pointer hover:opacity-90 shrink-0"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Thêm</span>
+                      </button>
+                    </form>
+
+                    <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto py-0.5">
+                      {folderDiffIgnorePatterns.length === 0 ? (
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          Chưa có mục nào (không bỏ qua gì)
+                        </span>
+                      ) : (
+                        folderDiffIgnorePatterns.map((pat) => (
+                          <span
+                            key={pat}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-primary)]"
+                          >
+                            <span>{pat}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFolderDiffIgnorePatterns(
+                                  folderDiffIgnorePatterns.filter((x) => x !== pat),
+                                )
+                              }
+                              title={`Xóa "${pat}"`}
+                              className="text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="pt-1.5 border-t border-[var(--border-subtle)] space-y-1.5">
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        Thêm nhanh Preset (không phân biệt hoa/thường):
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {IGNORE_PRESETS.map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              setFolderDiffIgnorePatterns([
+                                ...folderDiffIgnorePatterns,
+                                ...preset.patterns,
+                              ])
+                            }
+                            className="px-2 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:bg-[var(--bg-hover)] text-[11px] text-[var(--text-primary)] cursor-pointer"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={resetFolderDiffIgnorePatterns}
+                          title="Khôi phục danh sách mặc định"
+                          className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Mặc định</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"

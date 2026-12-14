@@ -40,6 +40,18 @@ import {
   updateSplitRatio,
 } from '../utils/layoutTree';
 
+export const DEFAULT_DIFF_IGNORE_PATTERNS = [
+  '.git',
+  'node_modules',
+  'target',
+  'dist',
+  '.next',
+  '__pycache__',
+  'bin',
+  'obj',
+  '.vs',
+];
+
 export const DEFAULT_PRESETS: FilterPreset[] = [
   {
     id: 'preset-code',
@@ -145,6 +157,7 @@ interface ExplorerStore {
   folderDiffLeft: string;
   folderDiffRight: string;
   folderDiffHistory: FolderDiffHistoryItem[];
+  folderDiffIgnorePatterns: string[];
 
   initialize: () => Promise<void>;
   setActivePane: (paneId: string) => void;
@@ -221,6 +234,8 @@ interface ExplorerStore {
   togglePinFolderDiffHistory: (id: string, customName?: string) => void;
   deleteFolderDiffHistory: (id: string) => void;
   clearFolderDiffHistory: (includePinned?: boolean) => void;
+  setFolderDiffIgnorePatterns: (patterns: string[]) => void;
+  resetFolderDiffIgnorePatterns: () => void;
 }
 
 const initialLayout = createPresetLayout('dual-v', 'C:\\');
@@ -291,18 +306,28 @@ export const useExplorerStore = create<ExplorerStore>()(
     folderDiffLeft: '',
     folderDiffRight: '',
     folderDiffHistory: [],
+    folderDiffIgnorePatterns: [...DEFAULT_DIFF_IGNORE_PATTERNS],
 
     initialize: async () => {
       if (get().initialized) return;
       if (isTauri()) {
         try {
-          const [sessionRaw, wsRaw, presetsRaw, aiRaw, profilesRaw, diffHistoryRaw] = await Promise.all([
+          const [
+            sessionRaw,
+            wsRaw,
+            presetsRaw,
+            aiRaw,
+            profilesRaw,
+            diffHistoryRaw,
+            diffIgnoreRaw,
+          ] = await Promise.all([
             tauriApi.loadAppData('session'),
             tauriApi.loadAppData('workspaces'),
             tauriApi.loadAppData('filter_presets'),
             tauriApi.loadAppData('ai_config'),
             tauriApi.loadAppData('ai_profiles'),
             tauriApi.loadAppData('diff_history'),
+            tauriApi.loadAppData('diff_ignore_patterns'),
           ]);
 
           set((s) => {
@@ -373,6 +398,16 @@ export const useExplorerStore = create<ExplorerStore>()(
                 const parsed = JSON.parse(diffHistoryRaw) as FolderDiffHistoryItem[];
                 if (Array.isArray(parsed)) {
                   s.folderDiffHistory = sortDiffHistory(parsed);
+                }
+              } catch {
+                // Ignore
+              }
+            }
+            if (diffIgnoreRaw) {
+              try {
+                const parsed = JSON.parse(diffIgnoreRaw) as string[];
+                if (Array.isArray(parsed)) {
+                  s.folderDiffIgnorePatterns = parsed;
                 }
               } catch {
                 // Ignore
@@ -1075,6 +1110,41 @@ export const useExplorerStore = create<ExplorerStore>()(
         if (isTauri()) {
           tauriApi
             .saveAppData('diff_history', JSON.stringify(next))
+            .catch(() => {});
+        }
+      });
+    },
+
+    setFolderDiffIgnorePatterns: (patterns) => {
+      set((s) => {
+        const seen = new Set<string>();
+        const cleaned: string[] = [];
+        for (const p of patterns) {
+          const trimmed = p.trim();
+          const key = trimmed.toLowerCase();
+          if (trimmed && !seen.has(key)) {
+            seen.add(key);
+            cleaned.push(trimmed);
+          }
+        }
+        s.folderDiffIgnorePatterns = cleaned;
+        if (isTauri()) {
+          tauriApi
+            .saveAppData('diff_ignore_patterns', JSON.stringify(cleaned))
+            .catch(() => {});
+        }
+      });
+    },
+
+    resetFolderDiffIgnorePatterns: () => {
+      set((s) => {
+        s.folderDiffIgnorePatterns = [...DEFAULT_DIFF_IGNORE_PATTERNS];
+        if (isTauri()) {
+          tauriApi
+            .saveAppData(
+              'diff_ignore_patterns',
+              JSON.stringify(DEFAULT_DIFF_IGNORE_PATTERNS),
+            )
             .catch(() => {});
         }
       });

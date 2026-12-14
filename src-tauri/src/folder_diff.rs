@@ -69,9 +69,24 @@ fn is_hidden_entry(_meta: &fs::Metadata) -> bool {
     false
 }
 
-fn is_ignored_dir(name: &str, patterns: &[String]) -> bool {
-    let lower = name.to_lowercase();
-    patterns.iter().any(|p| p.trim().to_lowercase() == lower)
+fn matches_ignore_pattern(name: &str, patterns: &[String]) -> bool {
+    let name_lower = name.to_lowercase();
+    patterns.iter().any(|raw| {
+        let pat = raw.trim().to_lowercase();
+        if pat.is_empty() {
+            return false;
+        }
+        if let Some(ext_part) = pat.strip_prefix("*.") {
+            return name_lower.ends_with(&format!(".{}", ext_part));
+        }
+        if pat.starts_with('*') && pat.ends_with('*') && pat.len() > 2 {
+            return name_lower.contains(&pat[1..pat.len() - 1]);
+        }
+        if let Some(prefix) = pat.strip_suffix('*') {
+            return name_lower.starts_with(prefix);
+        }
+        name_lower == pat
+    })
 }
 
 fn normalize_rel_path(rel: &Path) -> String {
@@ -100,7 +115,7 @@ fn scan_directory_files(
                 return true;
             }
             let name = e.file_name().to_string_lossy();
-            if e.file_type().is_dir() && is_ignored_dir(&name, &options.ignore_patterns) {
+            if matches_ignore_pattern(&name, &options.ignore_patterns) {
                 return false;
             }
             if !options.include_hidden {
@@ -905,6 +920,8 @@ mod tests {
         fs::create_dir_all(left.join("sub")).unwrap();
         fs::create_dir_all(right.join("sub")).unwrap();
         fs::create_dir_all(left.join("node_modules")).unwrap();
+        fs::create_dir_all(left.join("BIN")).unwrap();
+        fs::create_dir_all(right.join("obj")).unwrap();
 
         fs::write(left.join("same.txt"), "hello world").unwrap();
         fs::write(right.join("same.txt"), "hello world").unwrap();
@@ -915,12 +932,20 @@ mod tests {
         fs::write(left.join("only_left.txt"), "L").unwrap();
         fs::write(right.join("only_right.txt"), "R").unwrap();
         fs::write(left.join("node_modules/ignored.js"), "skip").unwrap();
+        fs::write(left.join("BIN/App.dll"), "skip").unwrap();
+        fs::write(right.join("obj/Temp.cache"), "skip").unwrap();
+        fs::write(left.join("App.pdb"), "skip").unwrap();
 
         let opts = FolderDiffOptions {
             recursive: true,
             include_hidden: true,
             compare_mode: "content".to_string(),
-            ignore_patterns: vec!["node_modules".to_string()],
+            ignore_patterns: vec![
+                "node_modules".to_string(),
+                "bin".to_string(),
+                "obj".to_string(),
+                "*.pdb".to_string(),
+            ],
         };
         let cancel = AtomicBool::new(false);
         let report = compare_directories(&left, &right, &opts, &cancel, |_| {}).unwrap();
