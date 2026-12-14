@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use sysinfo::Disks;
 use tauri::{AppHandle, Emitter, State};
 use walkdir::WalkDir;
 
@@ -152,30 +151,173 @@ pub fn list_directory(
     Ok(entries)
 }
 
-#[tauri::command]
-pub fn get_drives() -> Vec<DriveInfo> {
-    let disks = Disks::new_with_refreshed_list();
+#[cfg(windows)]
+fn get_drives_windows() -> Vec<DriveInfo> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    use windows::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+    };
+
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_FIXED: u32 = 3;
+    const DRIVE_REMOTE: u32 = 4;
+    const DRIVE_CDROM: u32 = 5;
+    const DRIVE_RAMDISK: u32 = 6;
+
+    let mask = unsafe { GetLogicalDrives() };
     let mut result = Vec::new();
-    for d in disks.list() {
-        let mount = d.mount_point().to_string_lossy().to_string();
-        let raw_name = d.name().to_string_lossy().to_string();
-        let display_name = if raw_name.trim().is_empty() {
-            format!("Local Disk ({})", mount.trim_end_matches('\\'))
+
+    for i in 0..26u32 {
+        if (mask & (1 << i)) == 0 {
+            continue;
+        }
+        let letter = (b'A' + i as u8) as char;
+        let mount = format!("{}:\\", letter);
+        let drive_short = format!("{}:", letter);
+        let root_w: Vec<u16> = OsStr::new(&mount).encode_wide().chain(Some(0)).collect();
+
+        let dtype = unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) };
+        let kind = match dtype {
+            DRIVE_FIXED => "Fixed",
+            DRIVE_REMOVABLE => "Removable",
+            DRIVE_REMOTE => "Network",
+            DRIVE_CDROM => "CD-ROM",
+            DRIVE_RAMDISK => "RAM",
+            _ => continue,
+        };
+
+        let mut avail_bytes = 0u64;
+        let mut total_bytes = 0u64;
+        unsafe {
+            let _ = GetDiskFreeSpaceExW(
+                PCWSTR(root_w.as_ptr()),
+                None,
+                Some(&mut total_bytes),
+                Some(&mut avail_bytes),
+            );
+        }
+
+        let mut vol_buf = [0u16; 260];
+        let mut fs_buf = [0u16; 64];
+        let vol_ok = unsafe {
+            GetVolumeInformationW(
+                PCWSTR(root_w.as_ptr()),
+                Some(&mut vol_buf),
+                None,
+                None,
+                None,
+                Some(&mut fs_buf),
+            )
+            .is_ok()
+        };
+
+        let volume_label = if vol_ok {
+            let len = vol_buf.iter().position(|&c| c == 0).unwrap_or(0);
+            String::from_utf16_lossy(&vol_buf[..len]).trim().to_string()
         } else {
-            format!("{} ({})", raw_name, mount.trim_end_matches('\\'))
+            String::new()
+        };
+
+        let file_system = if vol_ok {
+            let len = fs_buf.iter().position(|&c| c == 0).unwrap_or(0);
+            String::from_utf16_lossy(&fs_buf[..len]).trim().to_string()
+        } else {
+            String::new()
+        };
+
+        let unc_path = if dtype == DRIVE_REMOTE {
+            let short_w: Vec<u16> = OsStr::new(&drive_short).encode_wide().chain(Some(0)).collect();
+            let mut unc_buf = [0u16; 512];
+            let mut unc_len = unc_buf.len() as u32;
+            let ret = unsafe {
+                WNetGetConnectionW(
+                    PCWSTR(short_w.as_ptr()),
+                    PWSTR(unc_buf.as_mut_ptr()),
+                    &mut unc_len,
+                )
+            };
+            if ret.0 == 0 {
+                let len = unc_buf.iter().position(|&c| c == 0).unwrap_or(0);
+                String::from_utf16_lossy(&unc_buf[..len]).trim().to_string()
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        let display_name = if dtype == DRIVE_REMOTE {
+            if !unc_path.is_empty() {
+                let trimmed = unc_path.trim_start_matches('\\');
+                let parts: Vec<&str> = trimmed.split('\\').collect();
+                if parts.len() >= 2 {
+                    format!("{} (\\\\{}) ({})", parts[1], parts[0], drive_short)
+                } else {
+                    format!("{} ({})", unc_path, drive_short)
+                }
+            } else if !volume_label.is_empty() {
+                format!("{} ({})", volume_label, drive_short)
+            } else {
+                format!("Network Drive ({})", drive_short)
+            }
+        } else if !volume_label.is_empty() {
+            format!("{} ({})", volume_label, drive_short)
+        } else if dtype == DRIVE_CDROM {
+            format!("CD/DVD Drive ({})", drive_short)
+        } else {
+            format!("Local Disk ({})", drive_short)
         };
 
         result.push(DriveInfo {
             name: display_name,
             mount_point: mount,
-            total_bytes: d.total_space(),
-            available_bytes: d.available_space(),
-            file_system: d.file_system().to_string_lossy().to_string(),
-            kind: format!("{:?}", d.kind()),
+            total_bytes,
+            available_bytes: avail_bytes,
+            file_system,
+            kind: kind.to_string(),
         });
     }
-    result.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
+
     result
+}
+
+#[tauri::command]
+pub async fn get_drives() -> Vec<DriveInfo> {
+    #[cfg(windows)]
+    {
+        return tokio::task::spawn_blocking(get_drives_windows)
+            .await
+            .unwrap_or_default();
+    }
+    #[cfg(not(windows))]
+    {
+        use sysinfo::Disks;
+        let disks = Disks::new_with_refreshed_list();
+        let mut result = Vec::new();
+        for d in disks.list() {
+            let mount = d.mount_point().to_string_lossy().to_string();
+            let raw_name = d.name().to_string_lossy().to_string();
+            let display_name = if raw_name.trim().is_empty() {
+                format!("Local Disk ({})", mount.trim_end_matches('\\'))
+            } else {
+                format!("{} ({})", raw_name, mount.trim_end_matches('\\'))
+            };
+
+            result.push(DriveInfo {
+                name: display_name,
+                mount_point: mount,
+                total_bytes: d.total_space(),
+                available_bytes: d.available_space(),
+                file_system: d.file_system().to_string_lossy().to_string(),
+                kind: format!("{:?}", d.kind()),
+            });
+        }
+        result.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
+        result
+    }
 }
 
 #[tauri::command]
@@ -656,5 +798,12 @@ mod tests {
         assert!(compute_folder_size_cancellable(&root, &cancel).is_none());
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_get_drives_includes_c_drive() {
+        let drives = get_drives_windows();
+        assert!(drives.iter().any(|d| d.mount_point.eq_ignore_ascii_case("C:\\")));
     }
 }

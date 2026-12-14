@@ -8,7 +8,9 @@ import {
   Image,
   Monitor,
   Music,
+  Network,
   PieChart,
+  RefreshCw,
   Video,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
@@ -52,11 +54,22 @@ export const Sidebar: React.FC = () => {
 
   const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [refreshingDrives, setRefreshingDrives] = useState(false);
+
+  const loadDrives = () => {
+    if (!isTauri()) return;
+    setRefreshingDrives(true);
+    tauriApi
+      .getDrives()
+      .then(setDrives)
+      .catch(() => {})
+      .finally(() => setRefreshingDrives(false));
+  };
 
   useEffect(() => {
     if (!isTauri()) return;
     tauriApi.getQuickAccess().then(setQuickAccess).catch(() => {});
-    tauriApi.getDrives().then(setDrives).catch(() => {});
+    loadDrives();
   }, []);
 
   const activePane = findPane(layoutTree, activePaneId);
@@ -115,13 +128,22 @@ export const Sidebar: React.FC = () => {
 
       {/* Drives */}
       <div>
-        <div className="px-2 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          Ổ đĩa (Drives)
+        <div className="px-2 pb-1 flex items-center justify-between text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <span>Ổ đĩa (Drives)</span>
+          <button
+            type="button"
+            onClick={loadDrives}
+            title="Làm mới danh sách ổ đĩa (cục bộ & ổ mạng)"
+            className="p-0.5 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${refreshingDrives ? 'animate-spin' : ''}`} />
+          </button>
         </div>
         <div className="space-y-1">
           {drives.map((drive) => {
             const used = Math.max(0, drive.total_bytes - drive.available_bytes);
             const pct = drive.total_bytes > 0 ? Math.round((used / drive.total_bytes) * 100) : 0;
+            const isNetwork = drive.kind === 'Network';
             const isActive =
               activeTab?.path.toLowerCase() === drive.mount_point.toLowerCase();
             return (
@@ -129,7 +151,11 @@ export const Sidebar: React.FC = () => {
                 key={drive.mount_point}
                 type="button"
                 onClick={(e) => handleNavigate(drive.mount_point, e)}
-                title={`${drive.name} — Còn trống ${formatBytes(drive.available_bytes)} / ${formatBytes(drive.total_bytes)}`}
+                title={
+                  drive.total_bytes > 0
+                    ? `${drive.name} — Còn trống ${formatBytes(drive.available_bytes)} / ${formatBytes(drive.total_bytes)}`
+                    : `${drive.name} (${drive.kind})`
+                }
                 className={`w-full text-left px-2 py-1.5 rounded cursor-pointer transition-colors duration-150 ${
                   isActive
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -138,7 +164,11 @@ export const Sidebar: React.FC = () => {
               >
                 <div className="flex items-center justify-between gap-1 text-xs font-medium">
                   <div className="flex items-center gap-2 min-w-0">
-                    <HardDrive className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
+                    {isNetwork ? (
+                      <Network className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                    ) : (
+                      <HardDrive className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
+                    )}
                     <span className="truncate">{drive.name}</span>
                   </div>
                   <span
@@ -160,19 +190,27 @@ export const Sidebar: React.FC = () => {
                     <PieChart className="w-3 h-3" />
                   </span>
                 </div>
-                <div className="mt-1.5 h-1.5 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${pct}%`,
-                      backgroundColor: pct > 90 ? 'var(--destructive)' : 'var(--accent)',
-                    }}
-                  />
-                </div>
-                <div className="mt-1 flex justify-between text-[0.625rem] text-[var(--text-secondary)] font-mono-tabular">
-                  <span>Trống {formatBytes(drive.available_bytes)}</span>
-                  <span>{pct}%</span>
-                </div>
+                {drive.total_bytes > 0 ? (
+                  <>
+                    <div className="mt-1.5 h-1.5 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${pct}%`,
+                          backgroundColor: pct > 90 ? 'var(--destructive)' : 'var(--accent)',
+                        }}
+                      />
+                    </div>
+                    <div className="mt-1 flex justify-between text-[0.625rem] text-[var(--text-secondary)] font-mono-tabular">
+                      <span>Trống {formatBytes(drive.available_bytes)}</span>
+                      <span>{pct}%</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="mt-1 text-[0.625rem] text-[var(--text-muted)]">
+                    {isNetwork ? 'Ổ đĩa mạng' : 'Chưa sẵn sàng'}
+                  </div>
+                )}
               </button>
             );
           })}
