@@ -704,9 +704,45 @@ pub fn copy_items(
     Ok(created)
 }
 
+fn normalize_path_cmp(p: &Path) -> String {
+    let mut s = p.to_string_lossy().replace('/', "\\");
+    while s.ends_with('\\') && s.len() > 3 {
+        s.pop();
+    }
+    if s.len() == 2 && s.ends_with(':') {
+        s.push('\\');
+    }
+    s.to_lowercase()
+}
+
 #[tauri::command]
-pub fn move_items(
-    app: AppHandle,
+pub fn check_name_conflicts(sources: Vec<String>, dest_dir: String) -> Result<Vec<String>, String> {
+    let dest = Path::new(&dest_dir);
+    if !dest.is_dir() {
+        return Err(format!("Thư mục đích không hợp lệ: {}", dest_dir));
+    }
+    let dest_norm = normalize_path_cmp(dest);
+    let mut conflicts = Vec::new();
+
+    for src_str in sources {
+        let src = Path::new(&src_str);
+        if let Some(parent) = src.parent() {
+            if normalize_path_cmp(parent) == dest_norm {
+                continue;
+            }
+        }
+        if let Some(name) = src.file_name() {
+            if dest.join(name).exists() {
+                conflicts.push(name.to_string_lossy().to_string());
+            }
+        }
+    }
+
+    Ok(conflicts)
+}
+
+fn move_items_sync(
+    app: Option<&AppHandle>,
     sources: Vec<String>,
     dest_dir: String,
     overwrite: bool,
@@ -716,6 +752,7 @@ pub fn move_items(
         return Err(format!("Thư mục đích không hợp lệ: {}", dest_dir));
     }
 
+    let dest_norm = normalize_path_cmp(dest);
     let total = sources.len();
     let op_id = format!("move-{}", chrono::Utc::now().timestamp_millis());
     let mut moved = Vec::new();
@@ -730,17 +767,31 @@ pub fn move_items(
             .map(|n| n.to_string_lossy().to_string())
             .ok_or_else(|| "Tên file không hợp lệ".to_string())?;
 
-        let _ = app.emit(
-            "file-op-progress",
-            FileOpProgress {
-                op_id: op_id.clone(),
-                kind: "move".to_string(),
-                current_item: name.clone(),
-                completed: idx,
-                total,
-                done: false,
-            },
-        );
+        // Nếu thả vào chính thư mục cha hiện tại -> bỏ qua (không tự đổi tên)
+        if let Some(parent) = src.parent() {
+            if normalize_path_cmp(parent) == dest_norm {
+                continue;
+            }
+        }
+
+        let src_norm = normalize_path_cmp(src);
+        if src.is_dir() && (dest_norm == src_norm || dest_norm.starts_with(&format!("{}\\", src_norm.trim_end_matches('\\')))) {
+            return Err(format!("Không thể di chuyển thư mục vào chính nó: {}", name));
+        }
+
+        if let Some(app_handle) = app {
+            let _ = app_handle.emit(
+                "file-op-progress",
+                FileOpProgress {
+                    op_id: op_id.clone(),
+                    kind: "move".to_string(),
+                    current_item: name.clone(),
+                    completed: idx,
+                    total,
+                    done: false,
+                },
+            );
+        }
 
         let target = if overwrite {
             dest.join(&name)
@@ -748,11 +799,12 @@ pub fn move_items(
             unique_dest_path(dest, &name)
         };
 
-        if src == target {
-            continue;
-        }
-        if src.is_dir() && target.starts_with(src) {
-            return Err(format!("Không thể di chuyển thư mục vào chính nó: {}", name));
+        if overwrite && target.exists() {
+            if target.is_dir() {
+                fs::remove_dir_all(&target).map_err(|e| format!("Lỗi ghi đè thư mục {}: {}", name, e))?;
+            } else {
+                fs::remove_file(&target).map_err(|e| format!("Lỗi ghi đè tệp {}: {}", name, e))?;
+            }
         }
 
         if fs::rename(src, &target).is_err() {
@@ -767,19 +819,33 @@ pub fn move_items(
         moved.push(target.to_string_lossy().to_string());
     }
 
-    let _ = app.emit(
-        "file-op-progress",
-        FileOpProgress {
-            op_id,
-            kind: "move".to_string(),
-            current_item: String::new(),
-            completed: total,
-            total,
-            done: true,
-        },
-    );
+    if let Some(app_handle) = app {
+        let _ = app_handle.emit(
+            "file-op-progress",
+            FileOpProgress {
+                op_id,
+                kind: "move".to_string(),
+                current_item: String::new(),
+                completed: total,
+                total,
+                done: true,
+            },
+        );
+    }
 
     Ok(moved)
+}
+
+#[tauri::command]
+pub async fn move_items(
+    app: AppHandle,
+    sources: Vec<String>,
+    dest_dir: String,
+    overwrite: bool,
+) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || move_items_sync(Some(&app), sources, dest_dir, overwrite))
+        .await
+        .map_err(|e| format!("Lỗi di chuyển tệp: {}", e))?
 }
 
 #[tauri::command]
@@ -1066,5 +1132,61 @@ mod tests {
             format_network_drive_name("", "X:", ""),
             "Network Drive (X:)"
         );
+    }
+
+    #[test]
+    fn test_move_items_same_dir_noop_and_self_drop_guard() {
+        let root = make_temp_dir("move_guard");
+        let dir_a = root.join("dir_a");
+        let dir_b = root.join("dir_b");
+        let sub_a = dir_a.join("nested");
+        fs::create_dir_all(&sub_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        let file_a = dir_a.join("sample.txt");
+        fs::write(&file_a, "v1").unwrap();
+
+        // Thả vào chính thư mục cha -> no-op
+        let noop = move_items_sync(
+            None,
+            vec![file_a.to_string_lossy().to_string()],
+            dir_a.to_string_lossy().to_string(),
+            false,
+        )
+        .unwrap();
+        assert!(noop.is_empty());
+        assert!(file_a.exists());
+
+        // Kéo thư mục vào thư mục con của chính nó -> Err
+        let err = move_items_sync(
+            None,
+            vec![dir_a.to_string_lossy().to_string()],
+            sub_a.to_string_lossy().to_string(),
+            false,
+        );
+        assert!(err.is_err());
+
+        // Phát hiện trùng tên và ghi đè thành công
+        let file_b = dir_b.join("sample.txt");
+        fs::write(&file_b, "old").unwrap();
+        let conflicts = check_name_conflicts(
+            vec![file_a.to_string_lossy().to_string()],
+            dir_b.to_string_lossy().to_string(),
+        )
+        .unwrap();
+        assert_eq!(conflicts, vec!["sample.txt"]);
+
+        let moved = move_items_sync(
+            None,
+            vec![file_a.to_string_lossy().to_string()],
+            dir_b.to_string_lossy().to_string(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(moved.len(), 1);
+        assert!(!file_a.exists());
+        assert_eq!(fs::read_to_string(&file_b).unwrap(), "v1");
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

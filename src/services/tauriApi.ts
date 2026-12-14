@@ -53,6 +53,9 @@ export const tauriApi = {
   moveItems: (sources: string[], destDir: string, overwrite = false) =>
     invoke<string[]>('move_items', { sources, destDir, overwrite }),
 
+  checkNameConflicts: (sources: string[], destDir: string) =>
+    invoke<string[]>('check_name_conflicts', { sources, destDir }),
+
   renameItem: (oldPath: string, newName: string) =>
     invoke<string>('rename_item', { oldPath, newName }),
 

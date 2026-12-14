@@ -50,11 +50,14 @@ export const Sidebar: React.FC = () => {
     activeWorkspaceId,
     loadWorkspace,
     openDiskAnalyzer,
+    draggingFiles,
+    performFileDrop,
   } = useExplorerStore();
 
   const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [refreshingDrives, setRefreshingDrives] = useState(false);
+  const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
 
   const loadDrives = () => {
     if (!isTauri()) return;
@@ -112,10 +115,25 @@ export const Sidebar: React.FC = () => {
                   }
                 }}
                 title={item.path}
+                onDragOver={(e) => {
+                  if (draggingFiles && draggingFiles.paths.length > 0) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+                    setDropTargetPath(item.path);
+                  }
+                }}
+                onDragLeave={() => setDropTargetPath(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDropTargetPath(null);
+                  performFileDrop(item.path, e.ctrlKey ? 'copy' : 'move');
+                }}
                 className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs cursor-pointer transition-colors duration-150 ${
-                  isActive
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  dropTargetPath === item.path
+                    ? 'bg-[var(--accent-cta-soft)] ring-1 ring-[var(--accent-cta)] text-[var(--accent-cta)] font-medium'
+                    : isActive
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 {renderQuickIcon(item.icon)}
@@ -156,10 +174,25 @@ export const Sidebar: React.FC = () => {
                     ? `${drive.name} — Còn trống ${formatBytes(drive.available_bytes)} / ${formatBytes(drive.total_bytes)}`
                     : `${drive.name} (${drive.kind})`
                 }
+                onDragOver={(e) => {
+                  if (draggingFiles && draggingFiles.paths.length > 0) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+                    setDropTargetPath(drive.mount_point);
+                  }
+                }}
+                onDragLeave={() => setDropTargetPath(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDropTargetPath(null);
+                  performFileDrop(drive.mount_point, e.ctrlKey ? 'copy' : 'move');
+                }}
                 className={`w-full text-left px-2 py-1.5 rounded cursor-pointer transition-colors duration-150 ${
-                  isActive
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                  dropTargetPath === drive.mount_point
+                    ? 'bg-[var(--accent-cta-soft)] ring-1 ring-[var(--accent-cta)]'
+                    : isActive
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1 text-xs font-medium">

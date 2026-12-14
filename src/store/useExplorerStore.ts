@@ -158,6 +158,12 @@ interface ExplorerStore {
   folderDiffRight: string;
   folderDiffHistory: FolderDiffHistoryItem[];
   folderDiffIgnorePatterns: string[];
+  draggingFiles: {
+    sourcePaneId: string;
+    sourceTabId: string;
+    sourceDir: string;
+    paths: string[];
+  } | null;
 
   initialize: () => Promise<void>;
   setActivePane: (paneId: string) => void;
@@ -236,6 +242,15 @@ interface ExplorerStore {
   clearFolderDiffHistory: (includePinned?: boolean) => void;
   setFolderDiffIgnorePatterns: (patterns: string[]) => void;
   resetFolderDiffIgnorePatterns: () => void;
+  setDraggingFiles: (
+    payload: {
+      sourcePaneId: string;
+      sourceTabId: string;
+      sourceDir: string;
+      paths: string[];
+    } | null,
+  ) => void;
+  performFileDrop: (destDir: string, mode: 'move' | 'copy') => Promise<void>;
 }
 
 const initialLayout = createPresetLayout('dual-v', 'C:\\');
@@ -307,6 +322,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     folderDiffRight: '',
     folderDiffHistory: [],
     folderDiffIgnorePatterns: [...DEFAULT_DIFF_IGNORE_PATTERNS],
+    draggingFiles: null,
 
     initialize: async () => {
       if (get().initialized) return;
@@ -1148,6 +1164,95 @@ export const useExplorerStore = create<ExplorerStore>()(
             .catch(() => {});
         }
       });
+    },
+
+    setDraggingFiles: (payload) => {
+      set((s) => {
+        s.draggingFiles = payload;
+      });
+    },
+
+    performFileDrop: async (destDir, mode) => {
+      const drag = get().draggingFiles;
+      if (!drag || drag.paths.length === 0 || !isTauri()) {
+        set((s) => {
+          s.draggingFiles = null;
+        });
+        return;
+      }
+
+      const norm = (p: string) => {
+        let s = p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+        if (s.length === 2 && s.endsWith(':')) s += '\\';
+        return s;
+      };
+      const normDest = norm(destDir);
+
+      const validSources = drag.paths.filter((srcPath) => {
+        const normSrc = norm(srcPath);
+        const parent = getParentPath(srcPath);
+        const normParent = parent ? norm(parent) : '';
+        if (normParent === normDest) return false;
+        if (normDest === normSrc || normDest.startsWith(`${normSrc.replace(/\\+$/, '')}\\`)) {
+          return false;
+        }
+        return true;
+      });
+
+      if (validSources.length === 0) {
+        set((s) => {
+          s.draggingFiles = null;
+        });
+        return;
+      }
+
+      try {
+        let overwrite = false;
+        const conflicts = await tauriApi.checkNameConflicts(validSources, destDir);
+        if (conflicts.length > 0) {
+          const previewNames = conflicts.slice(0, 5).map((n) => `• ${n}`).join('\n');
+          const extra =
+            conflicts.length > 5 ? `\n...và ${conflicts.length - 5} mục khác` : '';
+          const confirmed = window.confirm(
+            `Thư mục "${getBaseName(destDir)}" đã có ${conflicts.length} mục trùng tên:\n${previewNames}${extra}\n\nBạn có muốn GHI ĐÈ không?`,
+          );
+          if (!confirmed) {
+            set((s) => {
+              s.draggingFiles = null;
+            });
+            return;
+          }
+          overwrite = true;
+        }
+
+        if (mode === 'copy') {
+          await tauriApi.copyItems(validSources, destDir, overwrite);
+          get().pushToast(
+            'success',
+            `Đã sao chép ${validSources.length} mục vào "${getBaseName(destDir)}"`,
+          );
+        } else {
+          await tauriApi.moveItems(validSources, destDir, overwrite);
+          get().setSelectedPaths(drag.sourcePaneId, drag.sourceTabId, []);
+          get().pushToast(
+            'success',
+            `Đã di chuyển (Cut & Paste) ${validSources.length} mục vào "${getBaseName(destDir)}"`,
+          );
+        }
+
+        const dirsToRefresh = new Set<string>([drag.sourceDir, destDir]);
+        for (const srcPath of validSources) {
+          const p = getParentPath(srcPath);
+          if (p) dirsToRefresh.add(p);
+        }
+        dirsToRefresh.forEach((d) => get().triggerRefresh(d));
+      } catch (err) {
+        get().pushToast('error', String(err));
+      } finally {
+        set((s) => {
+          s.draggingFiles = null;
+        });
+      }
     },
   })),
 );

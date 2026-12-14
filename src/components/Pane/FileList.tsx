@@ -22,7 +22,7 @@ import type {
   SortField,
   TabState,
 } from '../../types/explorer';
-import { formatBytes, formatDateTime, getFileCategory } from '../../utils/format';
+import { formatBytes, formatDateTime, getBaseName, getFileCategory } from '../../utils/format';
 import { FileContextMenu } from './FileContextMenu';
 
 interface FileListProps {
@@ -206,6 +206,9 @@ export const FileList: React.FC<FileListProps> = ({
     setColumnWidth,
     resetColumnWidth,
     showGridLines,
+    draggingFiles,
+    setDraggingFiles,
+    performFileDrop,
   } = useExplorerStore();
 
   const gridTemplateColumns = `minmax(160px, 1fr) ${columnWidths.extension}px ${columnWidths.size}px ${columnWidths.modified}px ${columnWidths.attrs}px`;
@@ -234,6 +237,7 @@ export const FileList: React.FC<FileListProps> = ({
   const lastClickedIndexRef = useRef<number | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
+  const [dragCopyMode, setDragCopyMode] = useState(false);
   const [fallbackMenu, setFallbackMenu] = useState<{
     x: number;
     y: number;
@@ -376,33 +380,32 @@ export const FileList: React.FC<FileListProps> = ({
     }
   };
 
-  // Drag & Drop handlers for moving/copying files across panels or into folders
+  // Drag & Drop handlers for Cut & Paste (default) or Copy & Paste (Ctrl)
   const handleDragStart = (entry: FileEntry, e: React.DragEvent) => {
     const paths = selectedSet.has(entry.path) ? tab.selectedPaths : [entry.path];
-    e.dataTransfer.setData('application/x-xexplorer-paths', JSON.stringify(paths));
+    setDraggingFiles({
+      sourcePaneId: paneId,
+      sourceTabId: tab.id,
+      sourceDir: tab.path,
+      paths,
+    });
+    e.dataTransfer.setData('text/plain', paths[0]);
     e.dataTransfer.effectAllowed = 'copyMove';
+  };
+
+  const handleDragEnd = () => {
+    setDraggingFiles(null);
+    setDropTargetDir(null);
+    setDragCopyMode(false);
   };
 
   const handleDropToFolder = async (destDir: string, e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const isCopy = e.ctrlKey;
     setDropTargetDir(null);
-    const raw = e.dataTransfer.getData('application/x-xexplorer-paths');
-    if (!raw || !isTauri()) return;
-    try {
-      const sources = JSON.parse(raw) as string[];
-      if (sources.length === 0) return;
-      if (e.ctrlKey) {
-        await tauriApi.copyItems(sources, destDir, false);
-        pushToast('success', `Đã sao chép ${sources.length} mục`);
-      } else {
-        await tauriApi.moveItems(sources, destDir, false);
-        pushToast('success', `Đã di chuyển ${sources.length} mục`);
-      }
-      onRefresh();
-    } catch (err) {
-      pushToast('error', String(err));
-    }
+    setDragCopyMode(false);
+    await performFileDrop(destDir, isCopy ? 'copy' : 'move');
   };
 
   const renderSortIcon = (field: SortField) => {
@@ -422,20 +425,31 @@ export const FileList: React.FC<FileListProps> = ({
     );
   }
 
+  const isContainerDropActive =
+    Boolean(draggingFiles) &&
+    dropTargetDir === tab.path &&
+    draggingFiles?.sourceDir.toLowerCase() !== tab.path.toLowerCase();
+
   return (
     <div
       className={`flex-1 min-h-0 flex flex-col relative ${
-        dropTargetDir === tab.path ? 'ring-2 ring-inset ring-[var(--accent)]' : ''
+        isContainerDropActive ? 'ring-2 ring-inset ring-[var(--accent-cta)]' : ''
       }`}
       onClick={() => setSelectedPaths(paneId, tab.id, [])}
       onContextMenu={handleBackgroundContextMenu}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('application/x-xexplorer-paths')) {
+        if (draggingFiles && draggingFiles.paths.length > 0) {
           e.preventDefault();
+          e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+          setDragCopyMode(e.ctrlKey);
           setDropTargetDir(tab.path);
         }
       }}
-      onDragLeave={() => setDropTargetDir(null)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setDropTargetDir(null);
+        }
+      }}
       onDrop={(e) => handleDropToFolder(tab.path, e)}
     >
       {/* Details Header */}
@@ -554,19 +568,26 @@ export const FileList: React.FC<FileListProps> = ({
               const isRenaming =
                 renamingTarget?.paneId === paneId && renamingTarget.path === entry.path;
               const isDropFolder = entry.is_dir && dropTargetDir === entry.path;
+              const isBeingDragged = Boolean(
+                draggingFiles?.paths.includes(entry.path),
+              );
 
               return (
                 <div
                   key={entry.path}
                   draggable={!isRenaming}
                   onDragStart={(e) => handleDragStart(entry, e)}
+                  onDragEnd={handleDragEnd}
                   onDragOver={(e) => {
                     if (
                       entry.is_dir &&
-                      e.dataTransfer.types.includes('application/x-xexplorer-paths')
+                      draggingFiles &&
+                      !draggingFiles.paths.includes(entry.path)
                     ) {
                       e.preventDefault();
                       e.stopPropagation();
+                      e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+                      setDragCopyMode(e.ctrlKey);
                       setDropTargetDir(entry.path);
                     }
                   }}
@@ -593,7 +614,7 @@ export const FileList: React.FC<FileListProps> = ({
                       : isSelected
                         ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
                         : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
-                  } ${entry.is_hidden ? 'opacity-65' : ''}`}
+                  } ${isBeingDragged ? 'opacity-45' : entry.is_hidden ? 'opacity-65' : ''}`}
                 >
                   <div
                     className={`flex items-center gap-2 min-w-0 pr-2 h-full ${
@@ -663,20 +684,43 @@ export const FileList: React.FC<FileListProps> = ({
           <div className="p-2 grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-1.5">
             {entries.map((entry, idx) => {
               const isSelected = selectedSet.has(entry.path);
+              const isDropFolder = entry.is_dir && dropTargetDir === entry.path;
+              const isBeingDragged = Boolean(
+                draggingFiles?.paths.includes(entry.path),
+              );
               return (
                 <div
                   key={entry.path}
                   draggable
                   onDragStart={(e) => handleDragStart(entry, e)}
+                  onDragEnd={handleDragEnd}
+                  onDragOver={(e) => {
+                    if (
+                      entry.is_dir &&
+                      draggingFiles &&
+                      !draggingFiles.paths.includes(entry.path)
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+                      setDragCopyMode(e.ctrlKey);
+                      setDropTargetDir(entry.path);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (entry.is_dir) handleDropToFolder(entry.path, e);
+                  }}
                   onClick={(e) => handleItemClick(entry, idx, e)}
                   onDoubleClick={() => handleOpenEntry(entry)}
                   onContextMenu={(e) => handleItemContextMenu(entry, e)}
                   title={entry.path}
                   className={`flex flex-col items-center p-2 rounded-md border text-center cursor-pointer transition-colors ${
-                    isSelected
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
-                      : 'border-transparent hover:bg-[var(--bg-hover)]'
-                  }`}
+                    isDropFolder
+                      ? 'bg-[var(--accent-cta-soft)] border-[var(--accent-cta)] ring-1 ring-[var(--accent-cta)]'
+                      : isSelected
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
+                        : 'border-transparent hover:bg-[var(--bg-hover)]'
+                  } ${isBeingDragged ? 'opacity-45' : ''}`}
                 >
                   {renderFileIcon(entry, 'w-8 h-8 mb-1.5')}
                   <span className="w-full text-xs truncate">{entry.name}</span>
@@ -689,6 +733,21 @@ export const FileList: React.FC<FileListProps> = ({
           </div>
         )}
       </div>
+
+      {draggingFiles &&
+        dropTargetDir &&
+        (dropTargetDir !== tab.path ||
+          draggingFiles.sourceDir.toLowerCase() !== tab.path.toLowerCase()) && (
+          <div className="pointer-events-none absolute bottom-2 right-2 z-30 px-2.5 py-1 rounded-md border border-[var(--accent-cta)] bg-[var(--bg-surface)]/95 shadow-lg text-[11px] font-medium text-[var(--text-primary)]">
+            {dragCopyMode ? '📋 Sao chép' : '✂ Di chuyển'} {draggingFiles.paths.length} mục →{' '}
+            <span className="text-[var(--accent-cta)] font-semibold">
+              {getBaseName(dropTargetDir)}
+            </span>
+            {!dragCopyMode && (
+              <span className="text-[var(--text-muted)] ml-1">(giữ Ctrl để Copy)</span>
+            )}
+          </div>
+        )}
 
       {fallbackMenu && (
         <FileContextMenu

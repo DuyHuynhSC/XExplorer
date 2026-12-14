@@ -23,11 +23,20 @@ interface AddressBarProps {
 }
 
 export const AddressBar: React.FC<AddressBarProps> = ({ paneId, tab, onRefresh }) => {
-  const { navigateTab, goBack, goForward, goUp, updateTabState, pushToast } =
-    useExplorerStore();
+  const {
+    navigateTab,
+    goBack,
+    goForward,
+    goUp,
+    updateTabState,
+    pushToast,
+    draggingFiles,
+    performFileDrop,
+  } = useExplorerStore();
 
   const [editing, setEditing] = useState(false);
   const [draftPath, setDraftPath] = useState(tab.path);
+  const [dropSegPath, setDropSegPath] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -154,7 +163,26 @@ export const AddressBar: React.FC<AddressBarProps> = ({ paneId, tab, onRefresh }
                   e.stopPropagation();
                   navigateTab(paneId, tab.id, seg.path);
                 }}
-                className="px-1 py-0.5 rounded text-xs font-mono-tabular whitespace-nowrap hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer transition-colors"
+                onDragOver={(e) => {
+                  if (draggingFiles && draggingFiles.paths.length > 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+                    setDropSegPath(seg.path);
+                  }
+                }}
+                onDragLeave={() => setDropSegPath(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDropSegPath(null);
+                  performFileDrop(seg.path, e.ctrlKey ? 'copy' : 'move');
+                }}
+                className={`px-1 py-0.5 rounded text-xs font-mono-tabular whitespace-nowrap cursor-pointer transition-colors ${
+                  dropSegPath === seg.path
+                    ? 'bg-[var(--accent-cta-soft)] ring-1 ring-[var(--accent-cta)] text-[var(--accent-cta)] font-semibold'
+                    : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                }`}
               >
                 {seg.label}
               </button>

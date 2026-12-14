@@ -126,6 +126,7 @@ pub fn run() {
             fs_ops::get_quick_access,
             fs_ops::copy_items,
             fs_ops::move_items,
+            fs_ops::check_name_conflicts,
             fs_ops::rename_item,
             fs_ops::create_folder,
             fs_ops::create_file,
