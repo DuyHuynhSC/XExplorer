@@ -14,6 +14,12 @@ export interface DiffTreeFolderNode {
   folderPath: string; // e.g. "src/utils"
   status: FolderDiffStatus;
   counts: DiffTreeCounts;
+  hasLeft: boolean;
+  hasRight: boolean;
+  leftSize: number;
+  rightSize: number;
+  leftModifiedMs: number | null;
+  rightModifiedMs: number | null;
   descendantRelPaths: string[];
   children: DiffTreeNode[];
 }
@@ -30,26 +36,25 @@ export type FlatDiffTreeRow =
   | { kind: 'folder'; depth: number; node: DiffTreeFolderNode }
   | { kind: 'file'; depth: number; node: DiffTreeFileNode };
 
-function statusPriority(status: FolderDiffStatus): number {
-  switch (status) {
-    case 'modified':
-      return 0;
-    case 'left_only':
-      return 1;
-    case 'right_only':
-      return 2;
-    default:
-      return 3;
-  }
-}
-
 function emptyCounts(): DiffTreeCounts {
   return { total: 0, modified: 0, left_only: 0, right_only: 0, identical: 0 };
+}
+
+function maxNullable(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.max(a, b);
 }
 
 function finalizeFolder(folder: DiffTreeFolderNode): void {
   const counts = emptyCounts();
   const descendants: string[] = [];
+  let hasLeft = false;
+  let hasRight = false;
+  let leftSize = 0;
+  let rightSize = 0;
+  let leftMod: number | null = null;
+  let rightMod: number | null = null;
 
   for (const child of folder.children) {
     if (child.kind === 'folder') {
@@ -60,14 +65,39 @@ function finalizeFolder(folder: DiffTreeFolderNode): void {
       counts.right_only += child.counts.right_only;
       counts.identical += child.counts.identical;
       descendants.push(...child.descendantRelPaths);
+
+      if (child.hasLeft) hasLeft = true;
+      if (child.hasRight) hasRight = true;
+      leftSize += child.leftSize;
+      rightSize += child.rightSize;
+      leftMod = maxNullable(leftMod, child.leftModifiedMs);
+      rightMod = maxNullable(rightMod, child.rightModifiedMs);
     } else {
+      const e = child.entry;
       counts.total += 1;
-      counts[child.entry.status] += 1;
-      descendants.push(child.entry.rel_path);
+      counts[e.status] += 1;
+      descendants.push(e.rel_path);
+
+      if (e.left_path) {
+        hasLeft = true;
+        leftSize += e.left_size ?? 0;
+        leftMod = maxNullable(leftMod, e.left_modified_ms);
+      }
+      if (e.right_path) {
+        hasRight = true;
+        rightSize += e.right_size ?? 0;
+        rightMod = maxNullable(rightMod, e.right_modified_ms);
+      }
     }
   }
 
   folder.counts = counts;
+  folder.hasLeft = hasLeft;
+  folder.hasRight = hasRight;
+  folder.leftSize = leftSize;
+  folder.rightSize = rightSize;
+  folder.leftModifiedMs = leftMod;
+  folder.rightModifiedMs = rightMod;
   folder.descendantRelPaths = descendants;
 
   if (counts.modified > 0 || (counts.left_only > 0 && counts.right_only > 0)) {
@@ -82,12 +112,9 @@ function finalizeFolder(folder: DiffTreeFolderNode): void {
     folder.status = 'identical';
   }
 
+  // Sắp xếp chuẩn Beyond Compare: Thư mục trước, File sau, cùng loại theo A-Z
   folder.children.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
-    const sa = a.kind === 'folder' ? a.status : a.entry.status;
-    const sb = b.kind === 'folder' ? b.status : b.entry.status;
-    const pr = statusPriority(sa) - statusPriority(sb);
-    if (pr !== 0) return pr;
     return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
   });
 }
@@ -99,6 +126,12 @@ export function buildDiffTree(entries: FolderDiffEntry[]): DiffTreeNode[] {
     folderPath: '',
     status: 'identical',
     counts: emptyCounts(),
+    hasLeft: false,
+    hasRight: false,
+    leftSize: 0,
+    rightSize: 0,
+    leftModifiedMs: null,
+    rightModifiedMs: null,
     descendantRelPaths: [],
     children: [],
   };
@@ -123,6 +156,12 @@ export function buildDiffTree(entries: FolderDiffEntry[]): DiffTreeNode[] {
           folderPath: currentPath,
           status: 'identical',
           counts: emptyCounts(),
+          hasLeft: false,
+          hasRight: false,
+          leftSize: 0,
+          rightSize: 0,
+          leftModifiedMs: null,
+          rightModifiedMs: null,
           descendantRelPaths: [],
           children: [],
         };

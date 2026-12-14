@@ -49,45 +49,28 @@ function joinPathWin(dir: string, relPath: string): string {
   return `${base}\\${rel}`;
 }
 
-function statusBadge(status: FolderDiffStatus) {
-  switch (status) {
-    case 'modified':
-      return (
-        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-400 border border-amber-500/30">
-          Khác nhau
-        </span>
-      );
-    case 'left_only':
-      return (
-        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-500/15 text-sky-400 border border-sky-500/30">
-          Chỉ Trái
-        </span>
-      );
-    case 'right_only':
-      return (
-        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-          Chỉ Phải
-        </span>
-      );
-    default:
-      return (
-        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-subtle)]">
-          Giống nhau
-        </span>
-      );
+function folderIconColor(folder: DiffTreeFolderNode, side: 'left' | 'right'): string {
+  const onlyThisSide =
+    (side === 'left' && !folder.hasRight) || (side === 'right' && !folder.hasLeft);
+  if (onlyThisSide) {
+    return 'text-violet-400 fill-violet-400/25';
   }
+  if (folder.status === 'modified') {
+    return 'text-amber-400 fill-amber-400/20';
+  }
+  return 'text-[var(--text-secondary)] fill-[var(--text-muted)]/15';
 }
 
-function folderIconColor(status: FolderDiffStatus): string {
+function centerDiffSymbol(status: FolderDiffStatus) {
   switch (status) {
     case 'modified':
-      return 'text-amber-400 fill-amber-400/20';
+      return <span className="font-bold text-rose-500">≠</span>;
     case 'left_only':
-      return 'text-sky-400 fill-sky-400/20';
+      return <span className="font-bold text-violet-400">→</span>;
     case 'right_only':
-      return 'text-emerald-400 fill-emerald-400/20';
+      return <span className="font-bold text-violet-400">←</span>;
     default:
-      return 'text-[var(--text-muted)] fill-[var(--text-muted)]/15';
+      return <span className="text-[var(--text-muted)]">=</span>;
   }
 }
 
@@ -196,7 +179,7 @@ export const FolderDiffModal: React.FC = () => {
     [treeRoots, expandedFolders],
   );
 
-  // Auto-expand matching folders while searching or filtering
+  // Auto-expand matching folders while searching
   useEffect(() => {
     if (searchText.trim()) {
       setExpandedFolders(new Set(collectAllFolderPaths(treeRoots)));
@@ -211,8 +194,8 @@ export const FolderDiffModal: React.FC = () => {
   const rowVirtualizer = useVirtualizer({
     count: flatRows.length,
     getScrollElement: () => tableScrollRef.current,
-    estimateSize: () => 30,
-    overscan: 16,
+    estimateSize: () => 28,
+    overscan: 18,
   });
 
   if (!folderDiffOpen) return null;
@@ -459,7 +442,7 @@ export const FolderDiffModal: React.FC = () => {
                 So sánh Diff Thư mục giữa 2 Panel
               </h2>
               <p className="text-[11px] text-[var(--text-secondary)]">
-                Hiển thị dạng cây thư mục • Double-click vào tệp để mở tab so sánh nội dung (hỗ trợ UTF-8, Shift-JIS, UTF-16, EUC-JP)
+                Cây thư mục 2 Panel song song • Double-click vào tệp để mở tab so sánh nội dung (hỗ trợ tiếng Nhật UTF-8 / Shift-JIS / UTF-16 / EUC-JP)
               </p>
             </div>
           </div>
@@ -687,7 +670,7 @@ export const FolderDiffModal: React.FC = () => {
           <div className="flex-1 flex flex-col items-center justify-center text-xs text-[var(--text-muted)] gap-2">
             <FolderGit2 className="w-10 h-10 opacity-30" />
             <p>
-              Nhấn <strong>So sánh</strong> để đối chiếu cây thư mục giữa 2 Panel
+              Nhấn <strong>So sánh</strong> để đối chiếu cây thư mục 2 Panel
             </p>
           </div>
         ) : activeTab === 'tree' ? (
@@ -789,31 +772,46 @@ export const FolderDiffModal: React.FC = () => {
               </div>
             </div>
 
-            {/* Tree Table Header */}
+            {/* Dual-Panel Tree Table Header */}
             <div
-              className="shrink-0 grid items-center px-3 py-1.5 text-[11px] font-semibold text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-muted)]/50"
-              style={{
-                gridTemplateColumns: '28px 92px minmax(240px,1fr) 90px 125px 90px 125px 88px',
-              }}
+              className="shrink-0 grid items-center text-[11px] font-semibold text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-muted)]/60"
+              style={{ gridTemplateColumns: 'minmax(0,1fr) 56px minmax(0,1fr)' }}
             >
-              <input
-                type="checkbox"
-                checked={
-                  filteredEntries.length > 0 &&
-                  filteredEntries.every((e) => checkedPaths.has(e.rel_path))
-                }
-                onChange={handleToggleAllVisible}
-              />
-              <span>Trạng thái</span>
-              <span>Cây thư mục / Tệp (Double-click tệp để xem Diff)</span>
-              <span className="text-right pr-2">Size Trái</span>
-              <span>Ngày Trái</span>
-              <span className="text-right pr-2">Size Phải</span>
-              <span>Ngày Phải</span>
-              <span className="text-center">Thao tác</span>
+              {/* Left Header */}
+              <div
+                className="grid items-center px-2 py-1.5"
+                style={{ gridTemplateColumns: '24px minmax(140px,1fr) 78px 124px' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={
+                    filteredEntries.length > 0 &&
+                    filteredEntries.every((e) => checkedPaths.has(e.rel_path))
+                  }
+                  onChange={handleToggleAllVisible}
+                />
+                <span className="text-sky-400">Tên (Panel Trái)</span>
+                <span className="text-right pr-2">Kích thước</span>
+                <span>Ngày sửa</span>
+              </div>
+
+              {/* Center Header */}
+              <div className="h-full flex items-center justify-center border-x border-[var(--border-subtle)] py-1.5">
+                Diff
+              </div>
+
+              {/* Right Header */}
+              <div
+                className="grid items-center px-2 py-1.5"
+                style={{ gridTemplateColumns: 'minmax(140px,1fr) 78px 124px' }}
+              >
+                <span className="text-emerald-400">Tên (Panel Phải)</span>
+                <span className="text-right pr-2">Kích thước</span>
+                <span>Ngày sửa</span>
+              </div>
             </div>
 
-            {/* Virtualized Tree Rows */}
+            {/* Virtualized Dual-Panel Tree Rows */}
             <div ref={tableScrollRef} className="flex-1 min-h-0 overflow-auto">
               {flatRows.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)]">
@@ -858,67 +856,153 @@ export const FolderDiffModal: React.FC = () => {
                             width: '100%',
                             height: `${vRow.size}px`,
                             transform: `translateY(${vRow.start}px)`,
-                            gridTemplateColumns:
-                              '28px 92px minmax(240px,1fr) 90px 125px 90px 125px 88px',
+                            gridTemplateColumns: 'minmax(0,1fr) 56px minmax(0,1fr)',
                           }}
-                          className={`grid items-center px-3 text-xs border-b border-[var(--border-subtle)]/35 cursor-pointer select-none ${
+                          className={`group grid items-center text-xs border-b border-[var(--border-subtle)]/35 cursor-pointer select-none ${
                             isSelected
                               ? 'bg-[var(--accent-soft)]'
                               : 'hover:bg-[var(--bg-hover)]'
                           }`}
                         >
-                          <IndeterminateCheckbox
-                            checked={allChecked}
-                            indeterminate={indeterminate}
-                            onChange={() => toggleFolderChecked(folder)}
-                          />
-                          <div>{statusBadge(folder.status)}</div>
+                          {/* Left Folder Cell */}
                           <div
-                            className="flex items-center gap-1.5 min-w-0 pr-2"
-                            style={{ paddingLeft: `${row.depth * 18}px` }}
+                            className={`h-full grid items-center px-2 ${
+                              !folder.hasLeft ? 'bg-[var(--bg-muted)]/20' : ''
+                            }`}
+                            style={{ gridTemplateColumns: '24px minmax(140px,1fr) 78px 124px' }}
                           >
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleFolderExpand(folder.folderPath);
-                              }}
-                              className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] cursor-pointer shrink-0"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              ) : (
-                                <ChevronRight className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                            {isExpanded ? (
-                              <FolderOpen
-                                className={`w-4 h-4 shrink-0 ${folderIconColor(folder.status)}`}
-                              />
+                            <IndeterminateCheckbox
+                              checked={allChecked}
+                              indeterminate={indeterminate}
+                              onChange={() => toggleFolderChecked(folder)}
+                            />
+                            {folder.hasLeft ? (
+                              <>
+                                <div
+                                  className="flex items-center gap-1 min-w-0 pr-2"
+                                  style={{ paddingLeft: `${row.depth * 18}px` }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleFolderExpand(folder.folderPath);
+                                    }}
+                                    className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] cursor-pointer shrink-0"
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronDown className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <ChevronRight className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                  {isExpanded ? (
+                                    <FolderOpen
+                                      className={`w-4 h-4 shrink-0 ${folderIconColor(folder, 'left')}`}
+                                    />
+                                  ) : (
+                                    <Folder
+                                      className={`w-4 h-4 shrink-0 ${folderIconColor(folder, 'left')}`}
+                                    />
+                                  )}
+                                  <span
+                                    className={`truncate font-medium ${
+                                      !folder.hasRight
+                                        ? 'text-violet-300'
+                                        : 'text-[var(--text-primary)]'
+                                    }`}
+                                    title={folder.folderPath}
+                                  >
+                                    {folder.name}
+                                  </span>
+                                </div>
+                                <span className="text-right pr-2 text-[11px] tabular-nums text-[var(--text-muted)]">
+                                  {folder.leftSize > 0 ? formatBytes(folder.leftSize) : ''}
+                                </span>
+                                <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                                  {folder.leftModifiedMs
+                                    ? formatDateTime(folder.leftModifiedMs)
+                                    : ''}
+                                </span>
+                              </>
                             ) : (
-                              <Folder
-                                className={`w-4 h-4 shrink-0 ${folderIconColor(folder.status)}`}
-                              />
+                              <>
+                                <span />
+                                <span />
+                                <span />
+                              </>
                             )}
-                            <span
-                              className="truncate font-semibold text-[var(--text-primary)]"
-                              title={folder.folderPath}
-                            >
-                              {folder.name}
-                            </span>
-                            <span className="text-[10px] text-[var(--text-muted)] shrink-0">
-                              ({folder.counts.total} tệp
-                              {folder.counts.modified > 0
-                                ? `, ${folder.counts.modified} khác`
-                                : ''}
-                              )
-                            </span>
                           </div>
-                          <span className="text-right pr-2 text-[11px] text-[var(--text-muted)]">—</span>
-                          <span className="text-[11px] text-[var(--text-muted)]">—</span>
-                          <span className="text-right pr-2 text-[11px] text-[var(--text-muted)]">—</span>
-                          <span className="text-[11px] text-[var(--text-muted)]">—</span>
-                          <span />
+
+                          {/* Center Diff Column */}
+                          <div className="h-full flex items-center justify-center border-x border-[var(--border-subtle)] text-xs">
+                            {centerDiffSymbol(folder.status)}
+                          </div>
+
+                          {/* Right Folder Cell */}
+                          <div
+                            className={`h-full grid items-center px-2 ${
+                              !folder.hasRight ? 'bg-[var(--bg-muted)]/20' : ''
+                            }`}
+                            style={{ gridTemplateColumns: 'minmax(140px,1fr) 78px 124px' }}
+                          >
+                            {folder.hasRight ? (
+                              <>
+                                <div
+                                  className="flex items-center gap-1 min-w-0 pr-2"
+                                  style={{ paddingLeft: `${row.depth * 18}px` }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleFolderExpand(folder.folderPath);
+                                    }}
+                                    className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] cursor-pointer shrink-0"
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronDown className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <ChevronRight className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                  {isExpanded ? (
+                                    <FolderOpen
+                                      className={`w-4 h-4 shrink-0 ${folderIconColor(folder, 'right')}`}
+                                    />
+                                  ) : (
+                                    <Folder
+                                      className={`w-4 h-4 shrink-0 ${folderIconColor(folder, 'right')}`}
+                                    />
+                                  )}
+                                  <span
+                                    className={`truncate font-medium ${
+                                      !folder.hasLeft
+                                        ? 'text-violet-300'
+                                        : 'text-[var(--text-primary)]'
+                                    }`}
+                                    title={folder.folderPath}
+                                  >
+                                    {folder.name}
+                                  </span>
+                                </div>
+                                <span className="text-right pr-2 text-[11px] tabular-nums text-[var(--text-muted)]">
+                                  {folder.rightSize > 0 ? formatBytes(folder.rightSize) : ''}
+                                </span>
+                                <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                                  {folder.rightModifiedMs
+                                    ? formatDateTime(folder.rightModifiedMs)
+                                    : ''}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <span />
+                                <span />
+                                <span />
+                              </>
+                            )}
+                          </div>
                         </div>
                       );
                     }
@@ -927,6 +1011,47 @@ export const FolderDiffModal: React.FC = () => {
                     const rowKey = `file:${item.rel_path}`;
                     const isSelected = selectedRowKey === rowKey;
                     const isChecked = checkedPaths.has(item.rel_path);
+
+                    const isModified = item.status === 'modified';
+                    const leftNewer =
+                      isModified &&
+                      (item.left_modified_ms ?? 0) >= (item.right_modified_ms ?? 0);
+                    const rightNewer =
+                      isModified &&
+                      (item.right_modified_ms ?? 0) >= (item.left_modified_ms ?? 0);
+
+                    const leftTextColor =
+                      item.status === 'left_only'
+                        ? 'text-violet-300'
+                        : leftNewer
+                          ? 'text-rose-400 font-medium'
+                          : isModified
+                            ? 'text-[var(--text-secondary)]'
+                            : 'text-[var(--text-primary)]';
+
+                    const rightTextColor =
+                      item.status === 'right_only'
+                        ? 'text-violet-300'
+                        : rightNewer
+                          ? 'text-rose-400 font-medium'
+                          : isModified
+                            ? 'text-[var(--text-secondary)]'
+                            : 'text-[var(--text-primary)]';
+
+                    const fileIconEntry = {
+                      name: item.name,
+                      path: item.left_path || item.right_path || item.rel_path,
+                      extension: item.extension,
+                      is_dir: false,
+                      is_symlink: false,
+                      size: item.left_size ?? item.right_size ?? 0,
+                      modified_ms:
+                        item.left_modified_ms ?? item.right_modified_ms ?? 0,
+                      created_ms: 0,
+                      is_hidden: false,
+                      is_system: false,
+                      is_readonly: false,
+                    };
 
                     return (
                       <div
@@ -944,103 +1069,182 @@ export const FolderDiffModal: React.FC = () => {
                           width: '100%',
                           height: `${vRow.size}px`,
                           transform: `translateY(${vRow.start}px)`,
-                          gridTemplateColumns:
-                            '28px 92px minmax(240px,1fr) 90px 125px 90px 125px 88px',
+                          gridTemplateColumns: 'minmax(0,1fr) 56px minmax(0,1fr)',
                         }}
-                        className={`grid items-center px-3 text-xs border-b border-[var(--border-subtle)]/35 cursor-pointer select-none focus:outline-none ${
+                        className={`group grid items-center text-xs border-b border-[var(--border-subtle)]/30 cursor-pointer select-none focus:outline-none ${
                           isSelected
                             ? 'bg-[var(--accent-soft)]'
                             : 'hover:bg-[var(--bg-hover)]'
                         }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={() =>
-                            setCheckedPaths((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(item.rel_path)) next.delete(item.rel_path);
-                              else next.add(item.rel_path);
-                              return next;
-                            })
-                          }
-                        />
-                        <div>{statusBadge(item.status)}</div>
+                        {/* Left File Cell */}
                         <div
-                          className="flex items-center gap-1.5 min-w-0 pr-2"
-                          style={{ paddingLeft: `${row.depth * 18 + 20}px` }}
+                          className={`h-full grid items-center px-2 ${
+                            !item.left_path ? 'bg-[var(--bg-muted)]/20' : ''
+                          }`}
+                          style={{ gridTemplateColumns: '24px minmax(140px,1fr) 78px 124px' }}
                         >
-                          {renderFileIcon(
-                            {
-                              name: item.name,
-                              path: item.left_path || item.right_path || item.rel_path,
-                              extension: item.extension,
-                              is_dir: false,
-                              is_symlink: false,
-                              size: item.left_size ?? item.right_size ?? 0,
-                              modified_ms:
-                                item.left_modified_ms ?? item.right_modified_ms ?? 0,
-                              created_ms: 0,
-                              is_hidden: false,
-                              is_system: false,
-                              is_readonly: false,
-                            },
-                            'w-3.5 h-3.5',
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() =>
+                              setCheckedPaths((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(item.rel_path)) next.delete(item.rel_path);
+                                else next.add(item.rel_path);
+                                return next;
+                              })
+                            }
+                          />
+                          {item.left_path ? (
+                            <>
+                              <div
+                                className="flex items-center gap-1.5 min-w-0 pr-2"
+                                style={{ paddingLeft: `${row.depth * 18 + 18}px` }}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-[1px] shrink-0 ${
+                                    item.status === 'left_only'
+                                      ? 'bg-violet-400'
+                                      : leftNewer
+                                        ? 'bg-rose-500'
+                                        : isModified
+                                          ? 'bg-[var(--text-muted)]'
+                                          : 'bg-transparent'
+                                  }`}
+                                />
+                                {renderFileIcon(fileIconEntry, 'w-3.5 h-3.5')}
+                                <span
+                                  className={`truncate ${leftTextColor}`}
+                                  title={item.left_path}
+                                >
+                                  {row.node.name}
+                                </span>
+                              </div>
+                              <span
+                                className={`text-right pr-2 text-[11px] tabular-nums ${
+                                  leftNewer ? 'text-rose-400' : 'text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {item.left_size != null ? formatBytes(item.left_size) : ''}
+                              </span>
+                              <span
+                                className={`text-[11px] tabular-nums ${
+                                  leftNewer ? 'text-rose-400' : 'text-[var(--text-muted)]'
+                                }`}
+                              >
+                                {item.left_modified_ms
+                                  ? formatDateTime(item.left_modified_ms)
+                                  : ''}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span />
+                              <span />
+                              <span />
+                            </>
                           )}
-                          <span className="truncate text-[12px]" title={item.rel_path}>
-                            {row.node.name}
-                          </span>
                         </div>
-                        <span className="text-right pr-2 text-[11px] text-[var(--text-secondary)]">
-                          {item.left_size != null ? formatBytes(item.left_size) : '—'}
-                        </span>
-                        <span className="text-[11px] text-[var(--text-muted)]">
-                          {item.left_modified_ms
-                            ? formatDateTime(item.left_modified_ms)
-                            : '—'}
-                        </span>
-                        <span className="text-right pr-2 text-[11px] text-[var(--text-secondary)]">
-                          {item.right_size != null ? formatBytes(item.right_size) : '—'}
-                        </span>
-                        <span className="text-[11px] text-[var(--text-muted)]">
-                          {item.right_modified_ms
-                            ? formatDateTime(item.right_modified_ms)
-                            : '—'}
-                        </span>
+
+                        {/* Center Diff & Quick Sync Column */}
                         <div
-                          className="flex items-center justify-center gap-1"
+                          className="h-full flex items-center justify-center gap-1 border-x border-[var(--border-subtle)] text-xs"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <button
-                            type="button"
-                            title="Mở tab so sánh nội dung"
-                            onClick={() => openFileDiffTab(item.rel_path)}
-                            className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-[var(--accent)] cursor-pointer"
-                          >
-                            <FileDiff className="w-3.5 h-3.5" />
-                          </button>
-                          {item.left_path && item.status !== 'identical' && (
+                          <span className="group-hover:hidden">
+                            {centerDiffSymbol(item.status)}
+                          </span>
+                          <div className="hidden group-hover:flex items-center gap-0.5">
+                            {item.left_path && item.status !== 'identical' && (
+                              <button
+                                type="button"
+                                disabled={syncing}
+                                title="Copy Trái → Phải"
+                                onClick={() => executeSync('left_to_right', [item])}
+                                className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-sky-400 cursor-pointer"
+                              >
+                                <ArrowRight className="w-3 h-3" />
+                              </button>
+                            )}
                             <button
                               type="button"
-                              disabled={syncing}
-                              title="Copy Trái → Phải"
-                              onClick={() => executeSync('left_to_right', [item])}
-                              className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-sky-400 cursor-pointer"
+                              title="Mở tab Diff"
+                              onClick={() => openFileDiffTab(item.rel_path)}
+                              className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-[var(--accent)] cursor-pointer"
                             >
-                              <ArrowRight className="w-3.5 h-3.5" />
+                              <FileDiff className="w-3 h-3" />
                             </button>
-                          )}
-                          {item.right_path && item.status !== 'identical' && (
-                            <button
-                              type="button"
-                              disabled={syncing}
-                              title="Copy Phải → Trái"
-                              onClick={() => executeSync('right_to_left', [item])}
-                              className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-emerald-400 cursor-pointer"
-                            >
-                              <ArrowLeft className="w-3.5 h-3.5" />
-                            </button>
+                            {item.right_path && item.status !== 'identical' && (
+                              <button
+                                type="button"
+                                disabled={syncing}
+                                title="Copy Phải → Trái"
+                                onClick={() => executeSync('right_to_left', [item])}
+                                className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-emerald-400 cursor-pointer"
+                              >
+                                <ArrowLeft className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Right File Cell */}
+                        <div
+                          className={`h-full grid items-center px-2 ${
+                            !item.right_path ? 'bg-[var(--bg-muted)]/20' : ''
+                          }`}
+                          style={{ gridTemplateColumns: 'minmax(140px,1fr) 78px 124px' }}
+                        >
+                          {item.right_path ? (
+                            <>
+                              <div
+                                className="flex items-center gap-1.5 min-w-0 pr-2"
+                                style={{ paddingLeft: `${row.depth * 18 + 18}px` }}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-[1px] shrink-0 ${
+                                    item.status === 'right_only'
+                                      ? 'bg-violet-400'
+                                      : rightNewer
+                                        ? 'bg-rose-500'
+                                        : isModified
+                                          ? 'bg-[var(--text-muted)]'
+                                          : 'bg-transparent'
+                                  }`}
+                                />
+                                {renderFileIcon(fileIconEntry, 'w-3.5 h-3.5')}
+                                <span
+                                  className={`truncate ${rightTextColor}`}
+                                  title={item.right_path}
+                                >
+                                  {row.node.name}
+                                </span>
+                              </div>
+                              <span
+                                className={`text-right pr-2 text-[11px] tabular-nums ${
+                                  rightNewer ? 'text-rose-400' : 'text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {item.right_size != null ? formatBytes(item.right_size) : ''}
+                              </span>
+                              <span
+                                className={`text-[11px] tabular-nums ${
+                                  rightNewer ? 'text-rose-400' : 'text-[var(--text-muted)]'
+                                }`}
+                              >
+                                {item.right_modified_ms
+                                  ? formatDateTime(item.right_modified_ms)
+                                  : ''}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span />
+                              <span />
+                              <span />
+                            </>
                           )}
                         </div>
                       </div>
