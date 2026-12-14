@@ -17,6 +17,7 @@ import {
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import type { FileDiffResult, FolderDiffEntry } from '../../types/explorer';
 import { highlightSingleLine, resolveHighlightLanguage } from '../../utils/codeHighlight';
+import { computeOverviewMarkers } from '../../utils/diffOverview';
 import {
   buildSideBySideRows,
   collapseEqualRows,
@@ -24,6 +25,7 @@ import {
   type InlineToken,
 } from '../../utils/diffView';
 import { formatBytes, formatDateTime } from '../../utils/format';
+import { DiffOverviewBar } from './DiffOverviewBar';
 
 interface FileDiffViewerProps {
   entry: FolderDiffEntry | null;
@@ -60,6 +62,11 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   const [maxBytesOverride, setMaxBytesOverride] = useState<number | undefined>(undefined);
   const [encoding, setEncoding] = useState<string>('auto');
   const [syntaxHighlight, setSyntaxHighlight] = useState(true);
+  const [viewportPct, setViewportPct] = useState<{ top: number; height: number }>({
+    top: 0,
+    height: 100,
+  });
+  const [bookmarkedRows, setBookmarkedRows] = useState<Set<number>>(new Set());
 
   const langInfo = useMemo(
     () => (entry ? resolveHighlightLanguage(entry.extension) : null),
@@ -67,13 +74,19 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   );
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const rafScrollRef = useRef<number | null>(null);
 
   useEffect(() => {
     setMaxBytesOverride(undefined);
     setExpandedGroups(new Set());
     setActiveHunk(0);
     setEncoding('auto');
+    setBookmarkedRows(new Set());
   }, [entry?.rel_path]);
+
+  useEffect(() => {
+    setBookmarkedRows(new Set());
+  }, [viewMode]);
 
   useEffect(() => {
     if (!entry || !isTauri()) {
@@ -169,12 +182,94 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   const rowCount =
     viewMode === 'side-by-side' ? displaySideRows.length : displayUnifiedRows.length;
 
+  const overviewMarkers = useMemo(() => {
+    if (viewMode === 'side-by-side') {
+      return computeOverviewMarkers(
+        displaySideRows.map((item) => {
+          if (item.type === 'collapsed') {
+            return {
+              isChange: false,
+              hasRemoved: false,
+              hasAdded: false,
+              leftLine: null,
+              rightLine: null,
+            };
+          }
+          const r = item.row;
+          return {
+            isChange: r.kind === 'change',
+            hasRemoved: r.leftType === 'removed',
+            hasAdded: r.rightType === 'added',
+            leftLine: r.leftLine,
+            rightLine: r.rightLine,
+          };
+        }),
+      );
+    }
+    return computeOverviewMarkers(
+      displayUnifiedRows.map((item) => {
+        if (item.type === 'collapsed') {
+          return {
+            isChange: false,
+            hasRemoved: false,
+            hasAdded: false,
+            leftLine: null,
+            rightLine: null,
+          };
+        }
+        const l = item.row;
+        return {
+          isChange: l.kind !== 'equal',
+          hasRemoved: l.kind === 'removed',
+          hasAdded: l.kind === 'added',
+          leftLine: l.left_line,
+          rightLine: l.right_line,
+        };
+      }),
+    );
+  }, [viewMode, displaySideRows, displayUnifiedRows]);
+
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 22,
     overscan: 20,
   });
+
+  const updateViewportPct = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const { scrollTop, scrollHeight, clientHeight } = el;
+    if (scrollHeight <= 0) {
+      setViewportPct({ top: 0, height: 100 });
+      return;
+    }
+    setViewportPct({
+      top: (scrollTop / scrollHeight) * 100,
+      height: Math.min(100, (clientHeight / scrollHeight) * 100),
+    });
+  };
+
+  useEffect(() => {
+    updateViewportPct();
+  }, [rowCount, diffResult?.status]);
+
+  const handleScroll = () => {
+    if (rafScrollRef.current !== null) return;
+    rafScrollRef.current = requestAnimationFrame(() => {
+      rafScrollRef.current = null;
+      updateViewportPct();
+    });
+  };
+
+  const toggleRowBookmark = (rowIdx: number) => {
+    setBookmarkedRows((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowIdx)) next.delete(rowIdx);
+      else next.add(rowIdx);
+      return next;
+    });
+  };
 
   const jumpToHunk = (nextIdx: number) => {
     if (hunkDisplayIndices.length === 0) return;
@@ -184,6 +279,21 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     setActiveHunk(bounded);
     virtualizer.scrollToIndex(hunkDisplayIndices[bounded], { align: 'center' });
   };
+
+  useEffect(() => {
+    if (diffResult?.status !== 'ok') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F7' || (e.altKey && e.key === 'ArrowDown')) {
+        e.preventDefault();
+        jumpToHunk(activeHunk + (e.shiftKey ? -1 : 1));
+      } else if (e.altKey && e.key === 'ArrowUp') {
+        e.preventDefault();
+        jumpToHunk(activeHunk - 1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [diffResult?.status, activeHunk, hunkDisplayIndices]);
 
   if (!entry) {
     return (
@@ -438,14 +548,37 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
         )}
 
         {!loading && !error && diffResult?.status === 'ok' && (
-          <div ref={scrollRef} className="h-full overflow-auto font-mono-cjk text-[12px] leading-[22px]">
-            <div
-              style={{
-                height: `${virtualizer.getTotalSize()}px`,
-                width: '100%',
-                position: 'relative',
+          <div className="h-full flex min-h-0">
+            <DiffOverviewBar
+              markers={overviewMarkers}
+              totalRows={rowCount}
+              activeHunk={activeHunk}
+              viewportTopPct={viewportPct.top}
+              viewportHeightPct={viewportPct.height}
+              bookmarks={Array.from(bookmarkedRows)}
+              onSelectHunk={(idx) => jumpToHunk(idx)}
+              onSelectRow={(rowIdx) =>
+                virtualizer.scrollToIndex(rowIdx, { align: 'center' })
+              }
+              onSeekRatio={(ratio) => {
+                const el = scrollRef.current;
+                if (!el) return;
+                const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+                el.scrollTop = ratio * maxScroll;
               }}
+            />
+            <div
+              ref={scrollRef}
+              onScroll={handleScroll}
+              className="flex-1 min-w-0 h-full overflow-auto font-mono-cjk text-[12px] leading-[22px]"
             >
+              <div
+                style={{
+                  height: `${virtualizer.getTotalSize()}px`,
+                  width: '100%',
+                  position: 'relative',
+                }}
+              >
               {virtualizer.getVirtualItems().map((vItem) => {
                 if (viewMode === 'side-by-side') {
                   const item = displaySideRows[vItem.index];
@@ -510,9 +643,21 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                               : ''
                         }`}
                       >
-                        <span className="w-11 shrink-0 text-right pr-2 select-none text-[var(--text-muted)] text-[11px] border-r border-[var(--border-subtle)]/50">
-                          {r.leftLine ?? ''}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleRowBookmark(vItem.index)}
+                          title="Click để gắn/bỏ Bookmark tại dòng này"
+                          className={`w-11 shrink-0 text-right pr-2 select-none text-[11px] border-r border-[var(--border-subtle)]/50 cursor-pointer flex items-center justify-end gap-1 ${
+                            bookmarkedRows.has(vItem.index)
+                              ? 'text-sky-400 font-semibold bg-sky-500/10'
+                              : 'text-[var(--text-muted)] hover:text-sky-400'
+                          }`}
+                        >
+                          {bookmarkedRows.has(vItem.index) && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+                          )}
+                          <span>{r.leftLine ?? ''}</span>
+                        </button>
                         <span className="w-4 shrink-0 text-center select-none text-rose-400">
                           {r.leftType === 'removed' ? '-' : ''}
                         </span>
@@ -625,9 +770,21 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                           : ''
                     }`}
                   >
-                    <span className="w-11 shrink-0 text-right pr-2 select-none text-[var(--text-muted)] text-[11px] border-r border-[var(--border-subtle)]/50">
-                      {line.left_line ?? ''}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleRowBookmark(vItem.index)}
+                      title="Click để gắn/bỏ Bookmark tại dòng này"
+                      className={`w-11 shrink-0 text-right pr-2 select-none text-[11px] border-r border-[var(--border-subtle)]/50 cursor-pointer flex items-center justify-end gap-1 ${
+                        bookmarkedRows.has(vItem.index)
+                          ? 'text-sky-400 font-semibold bg-sky-500/10'
+                          : 'text-[var(--text-muted)] hover:text-sky-400'
+                      }`}
+                    >
+                      {bookmarkedRows.has(vItem.index) && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+                      )}
+                      <span>{line.left_line ?? ''}</span>
+                    </button>
                     <span className="w-11 shrink-0 text-right pr-2 select-none text-[var(--text-muted)] text-[11px] border-r border-[var(--border-subtle)]/50">
                       {line.right_line ?? ''}
                     </span>
@@ -661,6 +818,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                   </div>
                 );
               })}
+              </div>
             </div>
           </div>
         )}
