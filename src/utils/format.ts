@@ -40,17 +40,23 @@ export function getFileCategory(extension: string, isDir: boolean): FileCategory
 }
 
 export function getBaseName(path: string): string {
-  const cleaned = path.replace(/[\\/]+$/, '');
+  const cleaned = path.replace(/\//g, '\\').replace(/\\+$/, '');
   if (!cleaned) return path;
   if (/^[a-zA-Z]:$/.test(cleaned)) return `${cleaned}\\`;
-  const parts = cleaned.split(/[\\/]/);
+  if (/^\\\\[^\\]+\\[^\\]+$/.test(cleaned)) return cleaned;
+  const parts = cleaned.split('\\');
   return parts[parts.length - 1] || cleaned;
 }
 
 export function getParentPath(path: string): string | null {
-  const cleaned = path.replace(/[\\/]+$/, '');
+  const cleaned = path.replace(/\//g, '\\').replace(/\\+$/, '');
   if (/^[a-zA-Z]:$/.test(cleaned)) return null;
-  const idx = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'));
+  if (cleaned.startsWith('\\\\')) {
+    const parts = cleaned.slice(2).split('\\').filter(Boolean);
+    if (parts.length <= 2) return null;
+    return `\\\\${parts.slice(0, -1).join('\\')}`;
+  }
+  const idx = cleaned.lastIndexOf('\\');
   if (idx <= 0) return null;
   const parent = cleaned.slice(0, idx);
   if (/^[a-zA-Z]:$/.test(parent)) return `${parent}\\`;
@@ -65,6 +71,21 @@ export interface PathSegment {
 export function getPathSegments(path: string): PathSegment[] {
   const normalized = path.replace(/\//g, '\\').replace(/\\+$/, '');
   if (!normalized) return [];
+  if (normalized.startsWith('\\\\')) {
+    const parts = normalized.slice(2).split('\\').filter(Boolean);
+    if (parts.length === 0) return [];
+    if (parts.length === 1) {
+      return [{ label: `\\\\${parts[0]}`, path: `\\\\${parts[0]}` }];
+    }
+    const root = `\\\\${parts[0]}\\${parts[1]}`;
+    const segments: PathSegment[] = [{ label: root, path: root }];
+    let acc = root;
+    for (let i = 2; i < parts.length; i++) {
+      acc = `${acc}\\${parts[i]}`;
+      segments.push({ label: parts[i], path: acc });
+    }
+    return segments;
+  }
   const parts = normalized.split('\\').filter(Boolean);
   const segments: PathSegment[] = [];
   let acc = '';

@@ -151,8 +151,219 @@ pub fn list_directory(
     Ok(entries)
 }
 
+fn format_network_drive_name(unc_path: &str, drive_short: &str, volume_label: &str) -> String {
+    if !unc_path.is_empty() {
+        let trimmed = unc_path.trim_start_matches('\\');
+        let parts: Vec<&str> = trimmed.split('\\').filter(|s| !s.is_empty()).collect();
+        if parts.len() >= 2 {
+            format!("{} (\\\\{}) ({})", parts[1], parts[0], drive_short)
+        } else {
+            format!("{} ({})", unc_path, drive_short)
+        }
+    } else if !volume_label.is_empty() {
+        format!("{} ({})", volume_label, drive_short)
+    } else {
+        format!("Network Drive ({})", drive_short)
+    }
+}
+
+#[cfg(windows)]
+fn read_hkcu_network_drives() -> Vec<(char, String)> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_READ, REG_VALUE_TYPE,
+    };
+
+    let mut drives = Vec::new();
+    let subkey: Vec<u16> = OsStr::new("Network").encode_wide().chain(Some(0)).collect();
+    let mut net_key = HKEY::default();
+    let open_res = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_READ,
+            &mut net_key,
+        )
+    };
+    if open_res.is_err() {
+        return drives;
+    }
+
+    let mut index = 0u32;
+    loop {
+        let mut name_buf = [0u16; 64];
+        let mut name_len = name_buf.len() as u32;
+        let enum_res = unsafe {
+            RegEnumKeyExW(
+                net_key,
+                index,
+                PWSTR(name_buf.as_mut_ptr()),
+                &mut name_len,
+                None,
+                PWSTR::null(),
+                None,
+                None,
+            )
+        };
+        if enum_res.is_err() {
+            break;
+        }
+        index += 1;
+
+        let sub_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        let mut chars = sub_name.chars();
+        let Some(letter) = chars.next() else {
+            continue;
+        };
+        if chars.next().is_some() || !letter.is_ascii_alphabetic() {
+            continue;
+        }
+
+        let sub_w: Vec<u16> = OsStr::new(&sub_name).encode_wide().chain(Some(0)).collect();
+        let mut drive_key = HKEY::default();
+        if unsafe { RegOpenKeyExW(net_key, PCWSTR(sub_w.as_ptr()), 0, KEY_READ, &mut drive_key) }
+            .is_err()
+        {
+            continue;
+        }
+
+        let val_name: Vec<u16> = OsStr::new("RemotePath").encode_wide().chain(Some(0)).collect();
+        let mut val_type = REG_VALUE_TYPE::default();
+        let mut data_buf = [0u16; 512];
+        let mut data_bytes = (data_buf.len() * 2) as u32;
+        let q_res = unsafe {
+            RegQueryValueExW(
+                drive_key,
+                PCWSTR(val_name.as_ptr()),
+                None,
+                Some(&mut val_type),
+                Some(data_buf.as_mut_ptr() as *mut u8),
+                Some(&mut data_bytes),
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(drive_key);
+        }
+
+        if q_res.is_ok() && data_bytes >= 2 {
+            let u16_len = (data_bytes as usize / 2).min(data_buf.len());
+            let end = data_buf[..u16_len]
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(u16_len);
+            let remote = String::from_utf16_lossy(&data_buf[..end]).trim().to_string();
+            if !remote.is_empty() {
+                drives.push((letter.to_ascii_uppercase(), remote));
+            }
+        }
+    }
+
+    unsafe {
+        let _ = RegCloseKey(net_key);
+    }
+    drives
+}
+
+#[cfg(windows)]
+fn read_network_shortcuts(existing_mounts: &std::collections::HashSet<String>) -> Vec<DriveInfo> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{Interface, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED, STGM_READ,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    let Some(app_data) = std::env::var_os("APPDATA") else {
+        return Vec::new();
+    };
+    let shortcuts_dir = PathBuf::from(app_data)
+        .join("Microsoft")
+        .join("Windows")
+        .join("Network Shortcuts");
+    let Ok(entries) = fs::read_dir(&shortcuts_dir) else {
+        return Vec::new();
+    };
+
+    let mut shortcut_items: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let target_lnk = path.join("target.lnk");
+        if target_lnk.is_file() {
+            if let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) {
+                shortcut_items.push((name, target_lnk));
+            }
+        }
+    }
+
+    if shortcut_items.is_empty() {
+        return Vec::new();
+    }
+
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let mut results = Vec::new();
+
+    for (name, lnk_path) in shortcut_items {
+        let Ok(link) =
+            (unsafe { CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) })
+        else {
+            continue;
+        };
+        let Ok(pf) = link.cast::<IPersistFile>() else {
+            continue;
+        };
+        let lnk_w: Vec<u16> = OsStr::new(&lnk_path).encode_wide().chain(Some(0)).collect();
+        if unsafe { pf.Load(PCWSTR(lnk_w.as_ptr()), STGM_READ) }.is_err() {
+            continue;
+        }
+        let mut target_buf = [0u16; 1024];
+        if unsafe { link.GetPath(&mut target_buf, std::ptr::null_mut(), 0) }.is_err() {
+            continue;
+        }
+        let len = target_buf
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(target_buf.len());
+        let target = String::from_utf16_lossy(&target_buf[..len])
+            .trim()
+            .trim_end_matches('\\')
+            .to_string();
+        if !target.starts_with("\\\\") {
+            continue;
+        }
+        let norm = target.to_lowercase();
+        if existing_mounts.contains(&norm) {
+            continue;
+        }
+
+        results.push(DriveInfo {
+            name,
+            mount_point: target,
+            total_bytes: 0,
+            available_bytes: 0,
+            file_system: "Network Location".to_string(),
+            kind: "Network".to_string(),
+        });
+    }
+
+    if hr.is_ok() {
+        unsafe { CoUninitialize() };
+    }
+
+    results
+}
+
 #[cfg(windows)]
 fn get_drives_windows() -> Vec<DriveInfo> {
+    use std::collections::HashSet;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{PCWSTR, PWSTR};
@@ -166,15 +377,20 @@ fn get_drives_windows() -> Vec<DriveInfo> {
     const DRIVE_REMOTE: u32 = 4;
     const DRIVE_CDROM: u32 = 5;
     const DRIVE_RAMDISK: u32 = 6;
+    const ERROR_CONNECTION_UNAVAIL: u32 = 1201;
 
+    let hkcu_drives = read_hkcu_network_drives();
     let mask = unsafe { GetLogicalDrives() };
     let mut result = Vec::new();
+    let mut seen_letters: HashSet<char> = HashSet::new();
+    let mut existing_mounts: HashSet<String> = HashSet::new();
 
     for i in 0..26u32 {
         if (mask & (1 << i)) == 0 {
             continue;
         }
         let letter = (b'A' + i as u8) as char;
+        seen_letters.insert(letter.to_ascii_uppercase());
         let mount = format!("{}:\\", letter);
         let drive_short = format!("{}:", letter);
         let root_w: Vec<u16> = OsStr::new(&mount).encode_wide().chain(Some(0)).collect();
@@ -228,7 +444,7 @@ fn get_drives_windows() -> Vec<DriveInfo> {
             String::new()
         };
 
-        let unc_path = if dtype == DRIVE_REMOTE {
+        let mut unc_path = if dtype == DRIVE_REMOTE {
             let short_w: Vec<u16> = OsStr::new(&drive_short).encode_wide().chain(Some(0)).collect();
             let mut unc_buf = [0u16; 512];
             let mut unc_len = unc_buf.len() as u32;
@@ -239,7 +455,7 @@ fn get_drives_windows() -> Vec<DriveInfo> {
                     &mut unc_len,
                 )
             };
-            if ret.0 == 0 {
+            if ret.0 == 0 || ret.0 == ERROR_CONNECTION_UNAVAIL {
                 let len = unc_buf.iter().position(|&c| c == 0).unwrap_or(0);
                 String::from_utf16_lossy(&unc_buf[..len]).trim().to_string()
             } else {
@@ -249,20 +465,22 @@ fn get_drives_windows() -> Vec<DriveInfo> {
             String::new()
         };
 
-        let display_name = if dtype == DRIVE_REMOTE {
-            if !unc_path.is_empty() {
-                let trimmed = unc_path.trim_start_matches('\\');
-                let parts: Vec<&str> = trimmed.split('\\').collect();
-                if parts.len() >= 2 {
-                    format!("{} (\\\\{}) ({})", parts[1], parts[0], drive_short)
-                } else {
-                    format!("{} ({})", unc_path, drive_short)
-                }
-            } else if !volume_label.is_empty() {
-                format!("{} ({})", volume_label, drive_short)
-            } else {
-                format!("Network Drive ({})", drive_short)
+        if dtype == DRIVE_REMOTE && unc_path.is_empty() {
+            if let Some((_, remote)) = hkcu_drives
+                .iter()
+                .find(|(l, _)| *l == letter.to_ascii_uppercase())
+            {
+                unc_path = remote.clone();
             }
+        }
+
+        if !unc_path.is_empty() {
+            existing_mounts.insert(unc_path.trim_end_matches('\\').to_lowercase());
+        }
+        existing_mounts.insert(mount.trim_end_matches('\\').to_lowercase());
+
+        let display_name = if dtype == DRIVE_REMOTE {
+            format_network_drive_name(&unc_path, &drive_short, &volume_label)
         } else if !volume_label.is_empty() {
             format!("{} ({})", volume_label, drive_short)
         } else if dtype == DRIVE_CDROM {
@@ -280,6 +498,34 @@ fn get_drives_windows() -> Vec<DriveInfo> {
             kind: kind.to_string(),
         });
     }
+
+    for (letter, remote_path) in hkcu_drives {
+        if seen_letters.contains(&letter) {
+            continue;
+        }
+        seen_letters.insert(letter);
+        let mount = format!("{}:\\", letter);
+        let drive_short = format!("{}:", letter);
+        let mount_point = if Path::new(&mount).exists() {
+            mount.clone()
+        } else {
+            remote_path.clone()
+        };
+        existing_mounts.insert(remote_path.trim_end_matches('\\').to_lowercase());
+        existing_mounts.insert(mount_point.trim_end_matches('\\').to_lowercase());
+
+        result.push(DriveInfo {
+            name: format_network_drive_name(&remote_path, &drive_short, ""),
+            mount_point,
+            total_bytes: 0,
+            available_bytes: 0,
+            file_system: "Network".to_string(),
+            kind: "Network".to_string(),
+        });
+    }
+
+    let shortcuts = read_network_shortcuts(&existing_mounts);
+    result.extend(shortcuts);
 
     result
 }
@@ -805,5 +1051,21 @@ mod tests {
     fn test_get_drives_includes_c_drive() {
         let drives = get_drives_windows();
         assert!(drives.iter().any(|d| d.mount_point.eq_ignore_ascii_case("C:\\")));
+    }
+
+    #[test]
+    fn test_format_network_drive_name() {
+        assert_eq!(
+            format_network_drive_name("\\\\192.168.1.10\\Shared", "Z:", ""),
+            "Shared (\\\\192.168.1.10) (Z:)"
+        );
+        assert_eq!(
+            format_network_drive_name("", "Y:", "NAS_Data"),
+            "NAS_Data (Y:)"
+        );
+        assert_eq!(
+            format_network_drive_name("", "X:", ""),
+            "Network Drive (X:)"
+        );
     }
 }
