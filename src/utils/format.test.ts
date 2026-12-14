@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getBaseName, getParentPath, getPathSegments } from './format';
+import { getBaseName, getFileCategory, getParentPath, getPathSegments } from './format';
 
 describe('format path utilities', () => {
   it('handles local Windows paths', () => {
@@ -30,5 +30,12 @@ describe('format path utilities', () => {
       { label: 'Docs', path: '\\\\192.168.1.10\\Shared\\Docs' },
       { label: '2026', path: '\\\\192.168.1.10\\Shared\\Docs\\2026' },
     ]);
+  });
+
+  it('classifies Office document extensions as document', () => {
+    expect(getFileCategory('xlsm', false)).toBe('document');
+    expect(getFileCategory('xlsb', false)).toBe('document');
+    expect(getFileCategory('docx', false)).toBe('document');
+    expect(getFileCategory('pptx', false)).toBe('document');
   });
 });

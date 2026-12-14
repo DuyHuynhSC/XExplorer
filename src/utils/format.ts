@@ -18,7 +18,12 @@ export function formatDateTime(ms: number): string {
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'tiff', 'avif']);
 const VIDEO_EXTS = new Set(['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'wma']);
-const DOC_EXTS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'rtf', 'csv', 'odt']);
+const DOC_EXTS = new Set([
+  'pdf', 'txt', 'md', 'log',
+  'doc', 'docx', 'docm', 'dotx', 'dotm', 'rtf', 'odt',
+  'xls', 'xlsx', 'xlsm', 'xlsb', 'xltx', 'xltm', 'csv', 'tsv', 'ods',
+  'ppt', 'pptx', 'pptm', 'ppsx', 'potx', 'odp',
+]);
 const CODE_EXTS = new Set([
   'rs', 'ts', 'tsx', 'js', 'jsx', 'py', 'go', 'java', 'c', 'cpp', 'h', 'hpp',
   'cs', 'json', 'toml', 'yaml', 'yml', 'xml', 'html', 'css', 'scss', 'sql', 'sh', 'ps1', 'bat',
