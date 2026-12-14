@@ -1,6 +1,7 @@
 mod ai_client;
 mod context_menu;
 mod disk_analyzer;
+mod folder_diff;
 mod fs_ops;
 mod models;
 mod persistence;
@@ -11,6 +12,7 @@ mod watcher;
 
 use ai_client::AiManager;
 use disk_analyzer::DiskAnalyzerManager;
+use folder_diff::FolderDiffManager;
 use fs_ops::FolderSizeManager;
 use search::SearchManager;
 use tauri::{
@@ -44,6 +46,7 @@ pub fn run() {
         .manage(WatcherManager::new())
         .manage(SearchManager::new())
         .manage(DiskAnalyzerManager::new())
+        .manage(FolderDiffManager::new())
         .manage(FolderSizeManager::new())
         .manage(AiManager::new())
         .setup(|app| {
@@ -158,6 +161,10 @@ pub fn run() {
             ai_client::ai_natural_filter,
             ai_client::ai_compare_files,
             ai_client::ai_advise_disk_item,
+            folder_diff::start_folder_diff,
+            folder_diff::cancel_folder_diff,
+            folder_diff::compute_file_diff,
+            folder_diff::sync_diff_files,
             hide_to_tray,
             persistence::load_app_data,
             persistence::save_app_data,

@@ -10,6 +10,7 @@ import {
 import { AiDiffModal } from './components/AI/AiDiffModal';
 import { AiSettingsModal } from './components/AI/AiSettingsModal';
 import { ToastContainer } from './components/Common/ToastContainer';
+import { FolderDiffModal } from './components/Diff/FolderDiffModal';
 import { DiskAnalyzerModal } from './components/DiskAnalyzer/DiskAnalyzerModal';
 import { LayoutRenderer } from './components/Layout/LayoutRenderer';
 import { PreviewPanel } from './components/Preview/PreviewPanel';
@@ -134,6 +135,7 @@ export const App: React.FC = () => {
       <SystemUpdaterModal />
       <AiSettingsModal />
       <AiDiffModal />
+      <FolderDiffModal />
       <ToastContainer />
     </div>
   );

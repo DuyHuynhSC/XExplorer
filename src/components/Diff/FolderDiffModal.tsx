@@ -1,0 +1,776 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { open } from '@tauri-apps/plugin-dialog';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  Download,
+  FolderGit2,
+  FolderOpen,
+  Loader2,
+  Play,
+  Search,
+  Square,
+  X,
+} from 'lucide-react';
+import { isTauri, tauriApi } from '../../services/tauriApi';
+import { useExplorerStore } from '../../store/useExplorerStore';
+import type {
+  FolderDiffEntry,
+  FolderDiffProgress,
+  FolderDiffReport,
+  FolderDiffStatus,
+  SyncDiffItem,
+} from '../../types/explorer';
+import { formatBytes, formatDateTime } from '../../utils/format';
+import { renderFileIcon } from '../Pane/FileList';
+import { FileDiffViewer } from './FileDiffViewer';
+
+const DEFAULT_IGNORE = ['.git', 'node_modules', 'target', 'dist', '.next', '__pycache__'];
+
+function joinPathWin(dir: string, relPath: string): string {
+  const base = dir.replace(/[\\/]+$/, '');
+  const rel = relPath.replace(/\//g, '\\');
+  return `${base}\\${rel}`;
+}
+
+function statusBadge(status: FolderDiffStatus) {
+  switch (status) {
+    case 'modified':
+      return (
+        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-400 border border-amber-500/30">
+          Khác nhau
+        </span>
+      );
+    case 'left_only':
+      return (
+        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-500/15 text-sky-400 border border-sky-500/30">
+          Chỉ Trái
+        </span>
+      );
+    case 'right_only':
+      return (
+        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+          Chỉ Phải
+        </span>
+      );
+    default:
+      return (
+        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-subtle)]">
+          Giống nhau
+        </span>
+      );
+  }
+}
+
+export const FolderDiffModal: React.FC = () => {
+  const {
+    folderDiffOpen,
+    folderDiffLeft,
+    folderDiffRight,
+    closeFolderDiff,
+    openAiDiff,
+    triggerRefresh,
+    pushToast,
+  } = useExplorerStore();
+
+  const [leftDir, setLeftDir] = useState('');
+  const [rightDir, setRightDir] = useState('');
+  const [recursive, setRecursive] = useState(true);
+  const [includeHidden, setIncludeHidden] = useState(false);
+  const [compareMode, setCompareMode] = useState<'content' | 'quick'>('content');
+  const [ignoreCommonDirs, setIgnoreCommonDirs] = useState(true);
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
+
+  const [scanning, setScanning] = useState(false);
+  const [progress, setProgress] = useState<FolderDiffProgress | null>(null);
+  const [report, setReport] = useState<FolderDiffReport | null>(null);
+
+  const [statusFilter, setStatusFilter] = useState<'all' | FolderDiffStatus>('all');
+  const [searchText, setSearchText] = useState('');
+  const [selectedRelPath, setSelectedRelPath] = useState<string | null>(null);
+  const [checkedPaths, setCheckedPaths] = useState<Set<string>>(new Set());
+  const [splitPct, setSplitPct] = useState(44);
+  const [syncing, setSyncing] = useState(false);
+
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const bodyContainerRef = useRef<HTMLDivElement | null>(null);
+  const draggingSplitRef = useRef(false);
+
+  useEffect(() => {
+    if (!folderDiffOpen) return;
+    setLeftDir(folderDiffLeft);
+    setRightDir(folderDiffRight);
+    setReport(null);
+    setSelectedRelPath(null);
+    setCheckedPaths(new Set());
+    setStatusFilter('all');
+    setSearchText('');
+  }, [folderDiffOpen, folderDiffLeft, folderDiffRight]);
+
+  useEffect(() => {
+    if (!folderDiffOpen || !isTauri()) return;
+    let unlisten: (() => void) | null = null;
+    tauriApi
+      .onFolderDiffProgress((p) => {
+        setProgress(p);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [folderDiffOpen]);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!draggingSplitRef.current || !bodyContainerRef.current) return;
+      const rect = bodyContainerRef.current.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const pct = ((e.clientY - rect.top) / rect.height) * 100;
+      setSplitPct(Math.max(20, Math.min(75, Math.round(pct))));
+    };
+    const onUp = () => {
+      draggingSplitRef.current = false;
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, []);
+
+  const filteredEntries = useMemo(() => {
+    if (!report) return [];
+    const q = searchText.trim().toLowerCase();
+    return report.entries.filter((e) => {
+      if (statusFilter !== 'all' && e.status !== statusFilter) return false;
+      if (q && !e.rel_path.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [report, statusFilter, searchText]);
+
+  const selectedEntry = useMemo(
+    () => report?.entries.find((e) => e.rel_path === selectedRelPath) ?? null,
+    [report, selectedRelPath],
+  );
+
+  const rowVirtualizer = useVirtualizer({
+    count: filteredEntries.length,
+    getScrollElement: () => tableScrollRef.current,
+    estimateSize: () => 30,
+    overscan: 15,
+  });
+
+  if (!folderDiffOpen) return null;
+
+  const pickDirectory = async (side: 'left' | 'right') => {
+    if (!isTauri()) return;
+    const chosen = await open({
+      directory: true,
+      multiple: false,
+      defaultPath: side === 'left' ? leftDir || 'C:\\' : rightDir || 'C:\\',
+    });
+    if (typeof chosen === 'string') {
+      if (side === 'left') setLeftDir(chosen);
+      else setRightDir(chosen);
+    }
+  };
+
+  const handleRunCompare = async () => {
+    if (!isTauri()) return;
+    if (!leftDir.trim() || !rightDir.trim()) {
+      pushToast('error', 'Vui lòng nhập đầy đủ Thư mục Trái và Thư mục Phải');
+      return;
+    }
+    setScanning(true);
+    setProgress(null);
+    setCheckedPaths(new Set());
+    try {
+      const res = await tauriApi.startFolderDiff(leftDir.trim(), rightDir.trim(), {
+        recursive,
+        include_hidden: includeHidden,
+        compare_mode: compareMode,
+        ignore_patterns: ignoreCommonDirs ? DEFAULT_IGNORE : [],
+      });
+      setReport(res);
+      const firstDiff =
+        res.entries.find((e) => e.status !== 'identical') ?? res.entries[0] ?? null;
+      setSelectedRelPath(firstDiff ? firstDiff.rel_path : null);
+    } catch (err) {
+      pushToast('error', String(err));
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleCancelCompare = () => {
+    if (isTauri()) {
+      tauriApi.cancelFolderDiff().catch(() => {});
+    }
+  };
+
+  const handleToggleAllVisible = () => {
+    if (filteredEntries.length === 0) return;
+    const allChecked = filteredEntries.every((e) => checkedPaths.has(e.rel_path));
+    setCheckedPaths((prev) => {
+      const next = new Set(prev);
+      if (allChecked) {
+        filteredEntries.forEach((e) => next.delete(e.rel_path));
+      } else {
+        filteredEntries.forEach((e) => next.add(e.rel_path));
+      }
+      return next;
+    });
+  };
+
+  const executeSync = async (
+    direction: 'left_to_right' | 'right_to_left',
+    targetEntries: FolderDiffEntry[],
+  ) => {
+    if (!report || targetEntries.length === 0 || !isTauri()) return;
+    const items: SyncDiffItem[] = [];
+    for (const e of targetEntries) {
+      if (direction === 'left_to_right' && e.left_path) {
+        items.push({
+          rel_path: e.rel_path,
+          src_path: e.left_path,
+          dst_path: e.right_path ?? joinPathWin(report.right_dir, e.rel_path),
+        });
+      } else if (direction === 'right_to_left' && e.right_path) {
+        items.push({
+          rel_path: e.rel_path,
+          src_path: e.right_path,
+          dst_path: e.left_path ?? joinPathWin(report.left_dir, e.rel_path),
+        });
+      }
+    }
+
+    if (items.length === 0) {
+      pushToast('info', 'Không có tệp hợp lệ để đồng bộ theo hướng này');
+      return;
+    }
+
+    const dirLabel = direction === 'left_to_right' ? 'Trái → Phải' : 'Phải → Trái';
+    const confirmed = window.confirm(
+      `Đồng bộ ${items.length} tệp theo hướng ${dirLabel}? Các tệp trùng tên ở bên đích sẽ bị ghi đè.`,
+    );
+    if (!confirmed) return;
+
+    setSyncing(true);
+    try {
+      const res = await tauriApi.syncDiffFiles(items);
+      if (res.succeeded.length > 0) {
+        pushToast('success', `Đã đồng bộ ${res.succeeded.length} tệp (${dirLabel})`);
+        const syncedSet = new Set(res.succeeded);
+        setReport((prev) => {
+          if (!prev) return prev;
+          const nextEntries: FolderDiffEntry[] = prev.entries.map((ent) => {
+            if (!syncedSet.has(ent.rel_path)) return ent;
+            const leftPath = ent.left_path ?? joinPathWin(prev.left_dir, ent.rel_path);
+            const rightPath = ent.right_path ?? joinPathWin(prev.right_dir, ent.rel_path);
+            const srcSize =
+              direction === 'left_to_right' ? ent.left_size : ent.right_size;
+            const srcMod =
+              direction === 'left_to_right'
+                ? ent.left_modified_ms
+                : ent.right_modified_ms;
+            return {
+              ...ent,
+              status: 'identical' as const,
+              left_path: leftPath,
+              right_path: rightPath,
+              left_size: srcSize,
+              right_size: srcSize,
+              left_modified_ms: srcMod,
+              right_modified_ms: srcMod,
+            };
+          });
+          const summary = {
+            ...prev.summary,
+            modified: nextEntries.filter((x) => x.status === 'modified').length,
+            left_only: nextEntries.filter((x) => x.status === 'left_only').length,
+            right_only: nextEntries.filter((x) => x.status === 'right_only').length,
+            identical: nextEntries.filter((x) => x.status === 'identical').length,
+          };
+          return { ...prev, entries: nextEntries, summary };
+        });
+        triggerRefresh(report.left_dir);
+        triggerRefresh(report.right_dir);
+      }
+      if (res.failed.length > 0) {
+        pushToast('error', `Lỗi ${res.failed.length} tệp: ${res.failed[0][1]}`);
+      }
+    } catch (err) {
+      pushToast('error', String(err));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleExportMarkdown = async () => {
+    if (!report) return;
+    const lines = [
+      `# Báo cáo So sánh Thư mục (XExplorer)`,
+      `- **Trái:** \`${report.left_dir}\``,
+      `- **Phải:** \`${report.right_dir}\``,
+      `- **Tổng:** ${report.summary.total} tệp | **Khác nhau:** ${report.summary.modified} | **Chỉ Trái:** ${report.summary.left_only} | **Chỉ Phải:** ${report.summary.right_only} | **Giống nhau:** ${report.summary.identical}`,
+      ``,
+      `| Trạng thái | Đường dẫn | Size Trái | Size Phải |`,
+      `| --- | --- | ---: | ---: |`,
+      ...report.entries
+        .filter((e) => e.status !== 'identical')
+        .map(
+          (e) =>
+            `| ${e.status} | \`${e.rel_path}\` | ${e.left_size != null ? formatBytes(e.left_size) : '—'} | ${e.right_size != null ? formatBytes(e.right_size) : '—'} |`,
+        ),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      pushToast('success', 'Đã copy báo cáo Diff (Markdown) vào Clipboard');
+    } catch {
+      pushToast('error', 'Không thể copy báo cáo vào Clipboard');
+    }
+  };
+
+  const checkedEntries = report
+    ? report.entries.filter((e) => checkedPaths.has(e.rel_path))
+    : [];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-3">
+      <div
+        className="w-[96vw] max-w-[1600px] h-[92vh] rounded-xl border shadow-2xl flex flex-col overflow-hidden"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-strong)',
+        }}
+      >
+        {/* Modal Header */}
+        <div
+          className="shrink-0 px-4 py-2.5 border-b flex items-center justify-between"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex items-center gap-2">
+            <FolderGit2 className="w-4 h-4 text-[var(--accent)]" />
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                So sánh Diff Thư mục giữa 2 Panel
+              </h2>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Đối chiếu cây tệp, xem diff từng dòng (Side-by-Side / Unified) và đồng bộ 2 chiều
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={closeFolderDiff}
+            className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Folder Controls */}
+        <div
+          className="shrink-0 px-4 py-2.5 border-b space-y-2"
+          style={{
+            backgroundColor: 'var(--bg-app)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <div className="flex-1 flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-sky-400 shrink-0 w-10">Trái:</span>
+              <input
+                type="text"
+                value={leftDir}
+                onChange={(e) => setLeftDir(e.target.value)}
+                placeholder="Đường dẫn thư mục bên Trái..."
+                className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+              <button
+                type="button"
+                onClick={() => pickDirectory('left')}
+                title="Chọn thư mục Trái"
+                className="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setLeftDir(rightDir);
+                setRightDir(leftDir);
+              }}
+              title="Hoán đổi Trái ↔ Phải"
+              className="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+            </button>
+
+            <div className="flex-1 flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-emerald-400 shrink-0 w-10">Phải:</span>
+              <input
+                type="text"
+                value={rightDir}
+                onChange={(e) => setRightDir(e.target.value)}
+                placeholder="Đường dẫn thư mục bên Phải..."
+                className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+              <button
+                type="button"
+                onClick={() => pickDirectory('right')}
+                title="Chọn thư mục Phải"
+                className="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {scanning ? (
+              <button
+                type="button"
+                onClick={handleCancelCompare}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-rose-500 text-white text-xs font-medium cursor-pointer hover:opacity-90 shrink-0"
+              >
+                <Square className="w-3.5 h-3.5" />
+                <span>Dừng</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleRunCompare}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[var(--accent)] text-slate-950 text-xs font-semibold cursor-pointer hover:opacity-90 shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>So sánh</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-4 text-[var(--text-secondary)]">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={recursive}
+                  onChange={(e) => setRecursive(e.target.checked)}
+                />
+                <span>Đệ quy thư mục con</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ignoreWhitespace}
+                  onChange={(e) => setIgnoreWhitespace(e.target.checked)}
+                />
+                <span>Bỏ qua khoảng trắng</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ignoreCommonDirs}
+                  onChange={(e) => setIgnoreCommonDirs(e.target.checked)}
+                />
+                <span>Bỏ qua .git / node_modules / target</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeHidden}
+                  onChange={(e) => setIncludeHidden(e.target.checked)}
+                />
+                <span>File ẩn</span>
+              </label>
+              <select
+                value={compareMode}
+                onChange={(e) => setCompareMode(e.target.value as 'content' | 'quick')}
+                className="px-2 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs"
+              >
+                <option value="content">So sánh nội dung (Byte-by-Byte)</option>
+                <option value="quick">So sánh nhanh (Size + Ngày sửa)</option>
+              </select>
+            </div>
+
+            {scanning && progress && (
+              <div className="flex items-center gap-2 text-[11px] text-[var(--accent)]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>
+                  Đã quét {progress.scanned} | Đã đối chiếu {progress.compared}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Filter & Batch Sync Bar */}
+        {report && (
+          <div
+            className="shrink-0 px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `Tất cả (${report.summary.total})` },
+                  { id: 'modified', label: `Khác nhau (${report.summary.modified})` },
+                  { id: 'left_only', label: `Chỉ Trái (${report.summary.left_only})` },
+                  { id: 'right_only', label: `Chỉ Phải (${report.summary.right_only})` },
+                  { id: 'identical', label: `Giống nhau (${report.summary.identical})` },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.id)}
+                  className={`px-2.5 py-1 rounded-full border text-[11px] cursor-pointer transition-colors ${
+                    statusFilter === pill.id
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                      : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+              <span className="text-[11px] text-[var(--text-muted)] ml-1">
+                ({report.summary.duration_ms} ms)
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+                <input
+                  type="text"
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  placeholder="Lọc đường dẫn..."
+                  className="pl-7 pr-2 py-1 text-xs rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] w-44 focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={checkedEntries.length === 0 || syncing}
+                onClick={() => executeSync('left_to_right', checkedEntries)}
+                className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-40 text-[11px] cursor-pointer"
+              >
+                <span>Copy Trái</span>
+                <ArrowRight className="w-3 h-3" />
+                <span>Phải ({checkedEntries.length})</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={checkedEntries.length === 0 || syncing}
+                onClick={() => executeSync('right_to_left', checkedEntries)}
+                className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-40 text-[11px] cursor-pointer"
+              >
+                <span>Phải</span>
+                <ArrowLeft className="w-3 h-3" />
+                <span>Trái ({checkedEntries.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportMarkdown}
+                title="Copy báo cáo diff dạng Markdown"
+                className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] text-[11px] cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                <span>Báo cáo .md</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Master-Detail Body */}
+        <div ref={bodyContainerRef} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {!report ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-xs text-[var(--text-muted)] gap-2">
+              <FolderGit2 className="w-10 h-10 opacity-30" />
+              <p>Nhấn <strong>So sánh</strong> để đối chiếu toàn bộ tệp giữa 2 thư mục</p>
+            </div>
+          ) : (
+            <>
+              {/* Top: Virtualized File Table */}
+              <div
+                style={{ height: `${splitPct}%` }}
+                className="min-h-0 flex flex-col border-b border-[var(--border-subtle)]"
+              >
+                <div
+                  className="shrink-0 grid items-center px-3 py-1.5 text-[11px] font-semibold text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-muted)]/50"
+                  style={{
+                    gridTemplateColumns: '28px 92px minmax(200px,1fr) 90px 125px 90px 125px 68px',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={
+                      filteredEntries.length > 0 &&
+                      filteredEntries.every((e) => checkedPaths.has(e.rel_path))
+                    }
+                    onChange={handleToggleAllVisible}
+                  />
+                  <span>Trạng thái</span>
+                  <span>Đường dẫn tương đối</span>
+                  <span className="text-right pr-2">Size Trái</span>
+                  <span>Ngày Trái</span>
+                  <span className="text-right pr-2">Size Phải</span>
+                  <span>Ngày Phải</span>
+                  <span className="text-center">Đồng bộ</span>
+                </div>
+
+                <div ref={tableScrollRef} className="flex-1 min-h-0 overflow-auto">
+                  {filteredEntries.length === 0 ? (
+                    <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)]">
+                      Không có tệp nào khớp bộ lọc hiện tại
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        height: `${rowVirtualizer.getTotalSize()}px`,
+                        width: '100%',
+                        position: 'relative',
+                      }}
+                    >
+                      {rowVirtualizer.getVirtualItems().map((vRow) => {
+                        const item = filteredEntries[vRow.index];
+                        if (!item) return null;
+                        const isSelected = selectedRelPath === item.rel_path;
+                        const isChecked = checkedPaths.has(item.rel_path);
+                        return (
+                          <div
+                            key={item.rel_path}
+                            onClick={() => setSelectedRelPath(item.rel_path)}
+                            style={{
+                              position: 'absolute',
+                              top: 0,
+                              left: 0,
+                              width: '100%',
+                              height: `${vRow.size}px`,
+                              transform: `translateY(${vRow.start}px)`,
+                              gridTemplateColumns:
+                                '28px 92px minmax(200px,1fr) 90px 125px 90px 125px 68px',
+                            }}
+                            className={`grid items-center px-3 text-xs border-b border-[var(--border-subtle)]/40 cursor-pointer ${
+                              isSelected
+                                ? 'bg-[var(--accent-soft)]'
+                                : 'hover:bg-[var(--bg-hover)]'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() =>
+                                setCheckedPaths((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(item.rel_path)) next.delete(item.rel_path);
+                                  else next.add(item.rel_path);
+                                  return next;
+                                })
+                              }
+                            />
+                            <div>{statusBadge(item.status)}</div>
+                            <div className="flex items-center gap-1.5 min-w-0 pr-2">
+                              {renderFileIcon(
+                                {
+                                  name: item.name,
+                                  path: item.left_path || item.right_path || item.rel_path,
+                                  extension: item.extension,
+                                  is_dir: false,
+                                  is_symlink: false,
+                                  size: item.left_size ?? item.right_size ?? 0,
+                                  modified_ms: item.left_modified_ms ?? item.right_modified_ms ?? 0,
+                                  created_ms: 0,
+                                  is_hidden: false,
+                                  is_system: false,
+                                  is_readonly: false,
+                                },
+                                'w-3.5 h-3.5',
+                              )}
+                              <span className="truncate font-mono text-[11px]" title={item.rel_path}>
+                                {item.rel_path}
+                              </span>
+                            </div>
+                            <span className="text-right pr-2 text-[11px] text-[var(--text-secondary)]">
+                              {item.left_size != null ? formatBytes(item.left_size) : '—'}
+                            </span>
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              {item.left_modified_ms ? formatDateTime(item.left_modified_ms) : '—'}
+                            </span>
+                            <span className="text-right pr-2 text-[11px] text-[var(--text-secondary)]">
+                              {item.right_size != null ? formatBytes(item.right_size) : '—'}
+                            </span>
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              {item.right_modified_ms
+                                ? formatDateTime(item.right_modified_ms)
+                                : '—'}
+                            </span>
+                            <div
+                              className="flex items-center justify-center gap-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {item.left_path && item.status !== 'identical' && (
+                                <button
+                                  type="button"
+                                  disabled={syncing}
+                                  title="Copy Trái → Phải"
+                                  onClick={() => executeSync('left_to_right', [item])}
+                                  className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-sky-400 cursor-pointer"
+                                >
+                                  <ArrowRight className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {item.right_path && item.status !== 'identical' && (
+                                <button
+                                  type="button"
+                                  disabled={syncing}
+                                  title="Copy Phải → Trái"
+                                  onClick={() => executeSync('right_to_left', [item])}
+                                  className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-emerald-400 cursor-pointer"
+                                >
+                                  <ArrowLeft className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Horizontal Resizer */}
+              <div
+                onMouseDown={() => {
+                  draggingSplitRef.current = true;
+                }}
+                title="Kéo để thay đổi kích thước danh sách / khung diff"
+                className="h-1.5 shrink-0 bg-[var(--bg-muted)] hover:bg-[var(--accent)]/60 cursor-row-resize transition-colors"
+              />
+
+              {/* Bottom: File Diff Viewer */}
+              <div className="flex-1 min-h-0">
+                <FileDiffViewer
+                  entry={selectedEntry}
+                  ignoreWhitespace={ignoreWhitespace}
+                  onAskAi={(lp, rp) => openAiDiff(lp, rp)}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -374,3 +374,83 @@ export interface AiFilterSuggestion {
   deep_search: boolean | null;
   explanation: string;
 }
+
+export type FolderDiffStatus = 'modified' | 'left_only' | 'right_only' | 'identical';
+
+export interface FolderDiffOptions {
+  recursive: boolean;
+  include_hidden: boolean;
+  compare_mode: 'content' | 'quick';
+  ignore_patterns: string[];
+}
+
+export interface FolderDiffEntry {
+  rel_path: string;
+  name: string;
+  extension: string;
+  status: FolderDiffStatus;
+  left_path: string | null;
+  right_path: string | null;
+  left_size: number | null;
+  right_size: number | null;
+  left_modified_ms: number | null;
+  right_modified_ms: number | null;
+}
+
+export interface FolderDiffSummary {
+  total: number;
+  modified: number;
+  left_only: number;
+  right_only: number;
+  identical: number;
+  duration_ms: number;
+}
+
+export interface FolderDiffReport {
+  left_dir: string;
+  right_dir: string;
+  summary: FolderDiffSummary;
+  entries: FolderDiffEntry[];
+  cancelled: boolean;
+}
+
+export interface FolderDiffProgress {
+  scanned: number;
+  compared: number;
+  current_file: string;
+  done: boolean;
+}
+
+export interface DiffLine {
+  kind: 'equal' | 'added' | 'removed';
+  left_line: number | null;
+  right_line: number | null;
+  text: string;
+}
+
+export interface FileDiffStats {
+  added: number;
+  removed: number;
+  unchanged: number;
+  hunk_count: number;
+}
+
+export interface FileDiffResult {
+  status: 'ok' | 'binary' | 'too_large' | 'identical' | 'error';
+  message: string | null;
+  left_size: number;
+  right_size: number;
+  stats: FileDiffStats;
+  lines: DiffLine[];
+}
+
+export interface SyncDiffItem {
+  rel_path: string;
+  src_path: string;
+  dst_path: string;
+}
+
+export interface SyncDiffResult {
+  succeeded: string[];
+  failed: Array<[string, string]>;
+}

@@ -132,6 +132,10 @@ interface ExplorerStore {
   activeAiProfileId: string | null;
   aiSettingsOpen: boolean;
   aiDiffOpen: boolean;
+  aiDiffPresetPaths: { pathA: string; pathB: string } | null;
+  folderDiffOpen: boolean;
+  folderDiffLeft: string;
+  folderDiffRight: string;
 
   initialize: () => Promise<void>;
   setActivePane: (paneId: string) => void;
@@ -195,8 +199,10 @@ interface ExplorerStore {
   deleteAiProfile: (id: string) => void;
   openAiSettings: () => void;
   closeAiSettings: () => void;
-  openAiDiff: () => void;
+  openAiDiff: (pathA?: string, pathB?: string) => void;
   closeAiDiff: () => void;
+  openFolderDiff: (left?: string, right?: string) => void;
+  closeFolderDiff: () => void;
 }
 
 const initialLayout = createPresetLayout('dual-v', 'C:\\');
@@ -262,6 +268,10 @@ export const useExplorerStore = create<ExplorerStore>()(
     activeAiProfileId: null,
     aiSettingsOpen: false,
     aiDiffOpen: false,
+    aiDiffPresetPaths: null,
+    folderDiffOpen: false,
+    folderDiffLeft: '',
+    folderDiffRight: '',
 
     initialize: async () => {
       if (get().initialized) return;
@@ -961,8 +971,9 @@ export const useExplorerStore = create<ExplorerStore>()(
       });
     },
 
-    openAiDiff: () => {
+    openAiDiff: (pathA, pathB) => {
       set((s) => {
+        s.aiDiffPresetPaths = pathA && pathB ? { pathA, pathB } : null;
         s.aiDiffOpen = true;
       });
     },
@@ -970,6 +981,24 @@ export const useExplorerStore = create<ExplorerStore>()(
     closeAiDiff: () => {
       set((s) => {
         s.aiDiffOpen = false;
+        s.aiDiffPresetPaths = null;
+      });
+    },
+
+    openFolderDiff: (left, right) => {
+      set((s) => {
+        const panes = getAllPanes(s.layoutTree);
+        const p0Tab = panes[0]?.tabs.find((t) => t.id === panes[0].activeTabId);
+        const p1Tab = panes[1]?.tabs.find((t) => t.id === panes[1].activeTabId);
+        s.folderDiffLeft = left ?? p0Tab?.path ?? 'C:\\';
+        s.folderDiffRight = right ?? p1Tab?.path ?? p0Tab?.path ?? 'C:\\';
+        s.folderDiffOpen = true;
+      });
+    },
+
+    closeFolderDiff: () => {
+      set((s) => {
+        s.folderDiffOpen = false;
       });
     },
   })),

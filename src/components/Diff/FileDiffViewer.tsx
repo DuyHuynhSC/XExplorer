@@ -1,0 +1,565 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import {
+  ChevronDown,
+  ChevronUp,
+  Columns2,
+  ExternalLink,
+  FileCode2,
+  FoldVertical,
+  Loader2,
+  Rows2,
+  Sparkles,
+  UnfoldVertical,
+} from 'lucide-react';
+import { isTauri, tauriApi } from '../../services/tauriApi';
+import type { FileDiffResult, FolderDiffEntry } from '../../types/explorer';
+import {
+  buildSideBySideRows,
+  collapseEqualRows,
+  computeInlineWordDiff,
+  type InlineToken,
+} from '../../utils/diffView';
+import { formatBytes, formatDateTime } from '../../utils/format';
+
+interface FileDiffViewerProps {
+  entry: FolderDiffEntry | null;
+  ignoreWhitespace: boolean;
+  onAskAi: (leftPath: string, rightPath: string) => void;
+}
+
+function renderInlineTokens(tokens: InlineToken[], highlightClass: string) {
+  return tokens.map((tok, i) =>
+    tok.changed ? (
+      <span key={i} className={`${highlightClass} rounded-[2px]`}>
+        {tok.text}
+      </span>
+    ) : (
+      <span key={i}>{tok.text}</span>
+    ),
+  );
+}
+
+export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
+  entry,
+  ignoreWhitespace,
+  onAskAi,
+}) => {
+  const [loading, setLoading] = useState(false);
+  const [diffResult, setDiffResult] = useState<FileDiffResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'side-by-side' | 'unified'>('side-by-side');
+  const [collapseUnchanged, setCollapseUnchanged] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const [activeHunk, setActiveHunk] = useState(0);
+  const [maxBytesOverride, setMaxBytesOverride] = useState<number | undefined>(undefined);
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setMaxBytesOverride(undefined);
+    setExpandedGroups(new Set());
+    setActiveHunk(0);
+  }, [entry?.rel_path]);
+
+  useEffect(() => {
+    if (!entry || !isTauri()) {
+      setDiffResult(null);
+      setError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    tauriApi
+      .computeFileDiff(
+        entry.left_path,
+        entry.right_path,
+        ignoreWhitespace,
+        maxBytesOverride,
+      )
+      .then((res) => {
+        if (!cancelled) {
+          setDiffResult(res);
+          setActiveHunk(0);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(String(err));
+          setDiffResult(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [entry, ignoreWhitespace, maxBytesOverride]);
+
+  const sideRows = useMemo(() => {
+    if (!diffResult || diffResult.lines.length === 0) return [];
+    return buildSideBySideRows(diffResult.lines);
+  }, [diffResult]);
+
+  const displaySideRows = useMemo(() => {
+    if (!collapseUnchanged) {
+      return sideRows.map((row, idx) => ({
+        type: 'row' as const,
+        row,
+        originalIndex: idx,
+      }));
+    }
+    return collapseEqualRows(sideRows, (r) => r.kind === 'equal', 3, expandedGroups);
+  }, [sideRows, collapseUnchanged, expandedGroups]);
+
+  const displayUnifiedRows = useMemo(() => {
+    if (!diffResult) return [];
+    const lines = diffResult.lines;
+    if (!collapseUnchanged) {
+      return lines.map((row, idx) => ({
+        type: 'row' as const,
+        row,
+        originalIndex: idx,
+      }));
+    }
+    return collapseEqualRows(lines, (l) => l.kind === 'equal', 3, expandedGroups);
+  }, [diffResult, collapseUnchanged, expandedGroups]);
+
+  const hunkDisplayIndices = useMemo(() => {
+    const indices: number[] = [];
+    if (viewMode === 'side-by-side') {
+      let seenHunk = -1;
+      displaySideRows.forEach((item, idx) => {
+        if (item.type === 'row' && item.row.hunkIndex !== null && item.row.hunkIndex !== seenHunk) {
+          seenHunk = item.row.hunkIndex;
+          indices.push(idx);
+        }
+      });
+    } else {
+      let prevChange = false;
+      displayUnifiedRows.forEach((item, idx) => {
+        const isChange = item.type === 'row' && item.row.kind !== 'equal';
+        if (isChange && !prevChange) {
+          indices.push(idx);
+        }
+        prevChange = isChange;
+      });
+    }
+    return indices;
+  }, [viewMode, displaySideRows, displayUnifiedRows]);
+
+  const rowCount =
+    viewMode === 'side-by-side' ? displaySideRows.length : displayUnifiedRows.length;
+
+  const virtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 22,
+    overscan: 20,
+  });
+
+  const jumpToHunk = (nextIdx: number) => {
+    if (hunkDisplayIndices.length === 0) return;
+    const bounded =
+      ((nextIdx % hunkDisplayIndices.length) + hunkDisplayIndices.length) %
+      hunkDisplayIndices.length;
+    setActiveHunk(bounded);
+    virtualizer.scrollToIndex(hunkDisplayIndices[bounded], { align: 'center' });
+  };
+
+  if (!entry) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center text-xs text-[var(--text-muted)] gap-1.5">
+        <FileCode2 className="w-7 h-7 opacity-40" />
+        <span>Chọn một tệp ở danh sách phía trên để xem chi tiết nội dung diff</span>
+      </div>
+    );
+  }
+
+  const canAskAi = Boolean(entry.left_path && entry.right_path);
+
+  return (
+    <div className="h-full flex flex-col min-h-0 bg-[var(--bg-app)]">
+      {/* Viewer Header */}
+      <div
+        className="shrink-0 px-3 py-1.5 border-b flex items-center justify-between gap-2 text-xs"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-mono font-medium truncate text-[var(--text-primary)]" title={entry.rel_path}>
+            {entry.rel_path}
+          </span>
+          {diffResult && diffResult.status === 'ok' && (
+            <div className="flex items-center gap-1.5 shrink-0 font-mono text-[11px]">
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                +{diffResult.stats.added}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">
+                -{diffResult.stats.removed}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {hunkDisplayIndices.length > 0 && (
+            <div className="flex items-center gap-0.5 bg-[var(--bg-muted)] border border-[var(--border-subtle)] rounded px-1 py-0.5">
+              <button
+                type="button"
+                onClick={() => jumpToHunk(activeHunk - 1)}
+                title="Thay đổi trước"
+                className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <ChevronUp className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-1 text-[11px] font-mono text-[var(--text-secondary)]">
+                {activeHunk + 1}/{hunkDisplayIndices.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => jumpToHunk(activeHunk + 1)}
+                title="Thay đổi tiếp theo"
+                className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setCollapseUnchanged((v) => !v);
+              setExpandedGroups(new Set());
+            }}
+            title={collapseUnchanged ? 'Hiện toàn bộ dòng' : 'Thu gọn các dòng giống nhau'}
+            className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer ${
+              collapseUnchanged
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {collapseUnchanged ? (
+              <UnfoldVertical className="w-3.5 h-3.5" />
+            ) : (
+              <FoldVertical className="w-3.5 h-3.5" />
+            )}
+            <span>Chỉ hiện thay đổi</span>
+          </button>
+
+          <div className="flex items-center bg-[var(--bg-muted)] border border-[var(--border-subtle)] rounded p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('side-by-side')}
+              title="Xem 2 cột (Side-by-Side)"
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] cursor-pointer ${
+                viewMode === 'side-by-side'
+                  ? 'bg-[var(--accent)] text-slate-950 font-medium'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Columns2 className="w-3 h-3" />
+              <span>2 Cột</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('unified')}
+              title="Xem gộp 1 cột (Unified)"
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] cursor-pointer ${
+                viewMode === 'unified'
+                  ? 'bg-[var(--accent)] text-slate-950 font-medium'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Rows2 className="w-3 h-3" />
+              <span>1 Cột</span>
+            </button>
+          </div>
+
+          {canAskAi && (
+            <button
+              type="button"
+              onClick={() => onAskAi(entry.left_path!, entry.right_path!)}
+              title="Gửi 2 tệp này cho AI phân tích khác biệt"
+              className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] text-[var(--accent)] text-[11px] font-medium cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI giải thích</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Viewer Body */}
+      <div className="flex-1 min-h-0 relative">
+        {loading && (
+          <div className="h-full flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+            <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
+            <span>Đang phân tích diff nội dung...</span>
+          </div>
+        )}
+
+        {!loading && error && (
+          <div className="h-full flex items-center justify-center text-xs text-rose-400 px-4 text-center">
+            {error}
+          </div>
+        )}
+
+        {!loading && !error && diffResult?.status === 'binary' && (
+          <div className="h-full flex flex-col items-center justify-center gap-3 px-6 text-center">
+            <p className="text-xs text-[var(--text-primary)] font-medium">
+              {diffResult.message}
+            </p>
+            <div className="grid grid-cols-2 gap-4 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-4 py-3">
+              <div className="text-left space-y-1">
+                <div className="text-[11px] font-semibold text-sky-400">BÊN TRÁI</div>
+                <div>Dung lượng: {entry.left_size != null ? formatBytes(entry.left_size) : '—'}</div>
+                <div>Ngày sửa: {entry.left_modified_ms ? formatDateTime(entry.left_modified_ms) : '—'}</div>
+                {entry.left_path && (
+                  <button
+                    type="button"
+                    onClick={() => tauriApi.openPath(entry.left_path!).catch(() => {})}
+                    className="mt-1 inline-flex items-center gap-1 px-2 py-1 rounded bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] cursor-pointer"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Mở tệp Trái
+                  </button>
+                )}
+              </div>
+              <div className="text-left space-y-1">
+                <div className="text-[11px] font-semibold text-emerald-400">BÊN PHẢI</div>
+                <div>Dung lượng: {entry.right_size != null ? formatBytes(entry.right_size) : '—'}</div>
+                <div>Ngày sửa: {entry.right_modified_ms ? formatDateTime(entry.right_modified_ms) : '—'}</div>
+                {entry.right_path && (
+                  <button
+                    type="button"
+                    onClick={() => tauriApi.openPath(entry.right_path!).catch(() => {})}
+                    className="mt-1 inline-flex items-center gap-1 px-2 py-1 rounded bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] cursor-pointer"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Mở tệp Phải
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!loading && !error && diffResult?.status === 'too_large' && (
+          <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+            <p>{diffResult.message}</p>
+            <button
+              type="button"
+              onClick={() => setMaxBytesOverride(10 * 1024 * 1024)}
+              className="px-3 py-1.5 rounded bg-[var(--accent)] text-slate-950 font-medium cursor-pointer hover:opacity-90"
+            >
+              Vẫn tải & so sánh (tối đa 10 MB)
+            </button>
+          </div>
+        )}
+
+        {!loading && !error && diffResult?.status === 'identical' && (
+          <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)]">
+            {diffResult.message || 'Nội dung 2 tệp giống hệt nhau.'}
+          </div>
+        )}
+
+        {!loading && !error && diffResult?.status === 'ok' && (
+          <div ref={scrollRef} className="h-full overflow-auto font-mono text-[12px] leading-[22px]">
+            <div
+              style={{
+                height: `${virtualizer.getTotalSize()}px`,
+                width: '100%',
+                position: 'relative',
+              }}
+            >
+              {virtualizer.getVirtualItems().map((vItem) => {
+                if (viewMode === 'side-by-side') {
+                  const item = displaySideRows[vItem.index];
+                  if (!item) return null;
+
+                  if (item.type === 'collapsed') {
+                    return (
+                      <div
+                        key={vItem.key}
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: `${vItem.size}px`,
+                          transform: `translateY(${vItem.start}px)`,
+                        }}
+                        className="flex items-center justify-center bg-[var(--bg-muted)]/60 border-y border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedGroups((prev) => new Set(prev).add(item.id))
+                          }
+                          className="hover:text-[var(--accent)] cursor-pointer px-3"
+                        >
+                          ⋯ Hiện {item.count} dòng giống nhau ⋯
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  const r = item.row;
+                  const inline =
+                    r.leftType === 'removed' &&
+                    r.rightType === 'added' &&
+                    r.leftText !== null &&
+                    r.rightText !== null
+                      ? computeInlineWordDiff(r.leftText, r.rightText)
+                      : null;
+
+                  return (
+                    <div
+                      key={vItem.key}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: `${vItem.size}px`,
+                        transform: `translateY(${vItem.start}px)`,
+                      }}
+                      className="grid grid-cols-2 border-b border-[var(--border-subtle)]/30"
+                    >
+                      {/* Left */}
+                      <div
+                        className={`flex min-w-0 border-r border-[var(--border-subtle)] ${
+                          r.leftType === 'removed'
+                            ? 'bg-rose-500/12'
+                            : r.leftType === 'empty'
+                              ? 'bg-[var(--bg-muted)]/35'
+                              : ''
+                        }`}
+                      >
+                        <span className="w-11 shrink-0 text-right pr-2 select-none text-[var(--text-muted)] text-[11px] border-r border-[var(--border-subtle)]/50">
+                          {r.leftLine ?? ''}
+                        </span>
+                        <span className="w-4 shrink-0 text-center select-none text-rose-400">
+                          {r.leftType === 'removed' ? '-' : ''}
+                        </span>
+                        <pre className="flex-1 min-w-0 whitespace-pre overflow-hidden text-ellipsis pr-2">
+                          {inline
+                            ? renderInlineTokens(inline.left, 'bg-rose-500/35')
+                            : (r.leftText ?? '')}
+                        </pre>
+                      </div>
+
+                      {/* Right */}
+                      <div
+                        className={`flex min-w-0 ${
+                          r.rightType === 'added'
+                            ? 'bg-emerald-500/12'
+                            : r.rightType === 'empty'
+                              ? 'bg-[var(--bg-muted)]/35'
+                              : ''
+                        }`}
+                      >
+                        <span className="w-11 shrink-0 text-right pr-2 select-none text-[var(--text-muted)] text-[11px] border-r border-[var(--border-subtle)]/50">
+                          {r.rightLine ?? ''}
+                        </span>
+                        <span className="w-4 shrink-0 text-center select-none text-emerald-400">
+                          {r.rightType === 'added' ? '+' : ''}
+                        </span>
+                        <pre className="flex-1 min-w-0 whitespace-pre overflow-hidden text-ellipsis pr-2">
+                          {inline
+                            ? renderInlineTokens(inline.right, 'bg-emerald-500/35')
+                            : (r.rightText ?? '')}
+                        </pre>
+                      </div>
+                    </div>
+                  );
+                }
+
+                // Unified mode
+                const item = displayUnifiedRows[vItem.index];
+                if (!item) return null;
+                if (item.type === 'collapsed') {
+                  return (
+                    <div
+                      key={vItem.key}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: `${vItem.size}px`,
+                        transform: `translateY(${vItem.start}px)`,
+                      }}
+                      className="flex items-center justify-center bg-[var(--bg-muted)]/60 border-y border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedGroups((prev) => new Set(prev).add(item.id))
+                        }
+                        className="hover:text-[var(--accent)] cursor-pointer px-3"
+                      >
+                        ⋯ Hiện {item.count} dòng giống nhau ⋯
+                      </button>
+                    </div>
+                  );
+                }
+
+                const line = item.row;
+                return (
+                  <div
+                    key={vItem.key}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: `${vItem.size}px`,
+                      transform: `translateY(${vItem.start}px)`,
+                    }}
+                    className={`flex min-w-0 border-b border-[var(--border-subtle)]/30 ${
+                      line.kind === 'added'
+                        ? 'bg-emerald-500/12'
+                        : line.kind === 'removed'
+                          ? 'bg-rose-500/12'
+                          : ''
+                    }`}
+                  >
+                    <span className="w-11 shrink-0 text-right pr-2 select-none text-[var(--text-muted)] text-[11px] border-r border-[var(--border-subtle)]/50">
+                      {line.left_line ?? ''}
+                    </span>
+                    <span className="w-11 shrink-0 text-right pr-2 select-none text-[var(--text-muted)] text-[11px] border-r border-[var(--border-subtle)]/50">
+                      {line.right_line ?? ''}
+                    </span>
+                    <span
+                      className={`w-5 shrink-0 text-center select-none ${
+                        line.kind === 'added'
+                          ? 'text-emerald-400'
+                          : line.kind === 'removed'
+                            ? 'text-rose-400'
+                            : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}
+                    </span>
+                    <pre className="flex-1 min-w-0 whitespace-pre overflow-hidden text-ellipsis pr-2">
+                      {line.text}
+                    </pre>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

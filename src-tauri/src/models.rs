@@ -298,3 +298,91 @@ pub struct AiFilterSuggestion {
     pub deep_search: Option<bool>,
     pub explanation: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderDiffOptions {
+    pub recursive: bool,
+    pub include_hidden: bool,
+    pub compare_mode: String, // "content" | "quick"
+    pub ignore_patterns: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderDiffEntry {
+    pub rel_path: String,
+    pub name: String,
+    pub extension: String,
+    pub status: String, // "modified" | "left_only" | "right_only" | "identical"
+    pub left_path: Option<String>,
+    pub right_path: Option<String>,
+    pub left_size: Option<u64>,
+    pub right_size: Option<u64>,
+    pub left_modified_ms: Option<i64>,
+    pub right_modified_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderDiffSummary {
+    pub total: usize,
+    pub modified: usize,
+    pub left_only: usize,
+    pub right_only: usize,
+    pub identical: usize,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderDiffReport {
+    pub left_dir: String,
+    pub right_dir: String,
+    pub summary: FolderDiffSummary,
+    pub entries: Vec<FolderDiffEntry>,
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderDiffProgress {
+    pub scanned: usize,
+    pub compared: usize,
+    pub current_file: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiffLine {
+    pub kind: String, // "equal" | "added" | "removed"
+    pub left_line: Option<usize>,
+    pub right_line: Option<usize>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileDiffStats {
+    pub added: usize,
+    pub removed: usize,
+    pub unchanged: usize,
+    pub hunk_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileDiffResult {
+    pub status: String, // "ok" | "binary" | "too_large" | "identical" | "error"
+    pub message: Option<String>,
+    pub left_size: u64,
+    pub right_size: u64,
+    pub stats: FileDiffStats,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncDiffItem {
+    pub rel_path: String,
+    pub src_path: String,
+    pub dst_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncDiffResult {
+    pub succeeded: Vec<String>,
+    pub failed: Vec<(String, String)>,
+}

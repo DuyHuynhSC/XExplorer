@@ -111,6 +111,12 @@ export function useKeyboardShortcuts() {
             e.preventDefault();
             store.resetFontScale();
             return;
+          case 'd':
+            if (e.shiftKey) {
+              e.preventDefault();
+              store.openFolderDiff();
+            }
+            return;
         }
       }
 
