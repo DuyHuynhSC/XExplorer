@@ -314,7 +314,15 @@ export const PaneContainer: React.FC<PaneContainerProps> = ({ pane }) => {
         }}
       >
         <div className="flex items-center gap-3">
-          <span>{displayedEntries.length} mục</span>
+          <span>
+            {displayedEntries.length}{' '}
+            {activeTab.filter.filesOnly ? 'tệp tin' : 'mục'}
+          </span>
+          {activeTab.filter.filesOnly && (
+            <span className="px-1.5 py-0.2 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[0.625rem]">
+              Chỉ file
+            </span>
+          )}
           {!activeTab.filter.deepSearch && displayedEntries.length !== rawEntries.length && (
             <span className="text-[var(--accent)]">
               (đã lọc từ {rawEntries.length})

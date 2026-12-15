@@ -12,6 +12,7 @@ export const DEFAULT_FILTER: FilterCriteria = {
   query: '',
   mode: 'substring',
   deepSearch: false,
+  filesOnly: false,
   category: 'all',
   minSize: null,
   maxSize: null,

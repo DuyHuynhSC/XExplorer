@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { FileEntry, FilterCriteria } from '../types/explorer';
-import { applyLocalFilter, parseSizeLiteral, parseSmartQuery, sortEntries } from './filterEngine';
+import {
+  applyLocalFilter,
+  parseSizeLiteral,
+  parseSmartQuery,
+  sortEntries,
+  toDeepSearchCriteria,
+} from './filterEngine';
 import { DEFAULT_FILTER } from './layoutTree';
 
 function makeEntry(overrides: Partial<FileEntry>): FileEntry {
@@ -151,5 +157,78 @@ describe('filterEngine', () => {
       'start.txt',
       'end.txt',
     ]);
+  });
+
+  it('lọc filesOnly ẩn thư mục và map đúng kind_filter khi kết hợp ext/category', () => {
+    const entries: FileEntry[] = [
+      makeEntry({ name: 'docs', extension: '', is_dir: true, size: 0 }),
+      makeEntry({ name: 'report.pdf', extension: 'pdf', size: 2048 }),
+      makeEntry({ name: 'photo.png', extension: 'png', size: 4096 }),
+    ];
+
+    const filesOnlyFilter: FilterCriteria = {
+      ...DEFAULT_FILTER,
+      filesOnly: true,
+      deepSearch: true,
+      query: 'ext:pdf',
+    };
+    expect(applyLocalFilter(entries, filesOnlyFilter).map((e) => e.name)).toEqual(['report.pdf']);
+    expect(toDeepSearchCriteria(filesOnlyFilter).kind_filter).toBe('file');
+
+    const withCategory: FilterCriteria = {
+      ...DEFAULT_FILTER,
+      filesOnly: true,
+      category: 'image',
+    };
+    expect(applyLocalFilter(entries, withCategory).map((e) => e.name)).toEqual(['photo.png']);
+    expect(toDeepSearchCriteria(withCategory).kind_filter).toBe('image');
+  });
+
+  it('lọc ngày lớn hơn hiện tại với datePreset after_today và mod:>today / mod:>now / mod:>YYYY-MM-DD', () => {
+    const now = new Date(2026, 11, 15, 14, 0, 0).getTime();
+    const entries: FileEntry[] = [
+      makeEntry({
+        name: 'yesterday.txt',
+        modified_ms: new Date(2026, 11, 14, 10, 0, 0).getTime(),
+      }),
+      makeEntry({
+        name: 'today_earlier.txt',
+        modified_ms: new Date(2026, 11, 15, 9, 0, 0).getTime(),
+      }),
+      makeEntry({
+        name: 'today_later.txt',
+        modified_ms: new Date(2026, 11, 15, 18, 0, 0).getTime(),
+      }),
+      makeEntry({
+        name: 'tomorrow.txt',
+        modified_ms: new Date(2026, 11, 16, 8, 0, 0).getTime(),
+      }),
+    ];
+
+    const afterToday: FilterCriteria = {
+      ...DEFAULT_FILTER,
+      datePreset: 'after_today',
+    };
+    expect(applyLocalFilter(entries, afterToday, now).map((e) => e.name)).toEqual(['tomorrow.txt']);
+
+    expect(
+      applyLocalFilter(entries, { ...DEFAULT_FILTER, query: 'mod:>today' }, now).map((e) => e.name),
+    ).toEqual(['tomorrow.txt']);
+
+    expect(
+      applyLocalFilter(entries, { ...DEFAULT_FILTER, query: 'mod:>now' }, now).map((e) => e.name),
+    ).toEqual(['today_later.txt', 'tomorrow.txt']);
+
+    expect(
+      applyLocalFilter(entries, { ...DEFAULT_FILTER, query: 'mod:>2026-12-15' }, now).map(
+        (e) => e.name,
+      ),
+    ).toEqual(['tomorrow.txt']);
+
+    expect(
+      applyLocalFilter(entries, { ...DEFAULT_FILTER, query: 'mod:>=2026-12-15' }, now).map(
+        (e) => e.name,
+      ),
+    ).toEqual(['today_earlier.txt', 'today_later.txt', 'tomorrow.txt']);
   });
 });

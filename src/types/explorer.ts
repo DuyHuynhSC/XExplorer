@@ -54,12 +54,13 @@ export type FileCategory =
   | 'archive'
   | 'executable';
 
-export type DatePreset = 'all' | 'today' | '7d' | '30d' | '1y';
+export type DatePreset = 'all' | 'today' | '7d' | '30d' | '1y' | 'after_today';
 
 export interface FilterCriteria {
   query: string;
   mode: FilterMode;
   deepSearch: boolean;
+  filesOnly?: boolean;
   category: FileCategory;
   minSize: number | null;
   maxSize: number | null;
@@ -75,6 +76,15 @@ export interface FilterPreset {
   name: string;
   color: string;
   criteria: FilterCriteria;
+}
+
+export interface FilterHistoryItem {
+  id: string;
+  criteria: FilterCriteria;
+  summary: string;
+  lastUsedAt: number;
+  useCount: number;
+  aiPrompt?: string;
 }
 
 export type ViewMode = 'details' | 'grid';
@@ -371,7 +381,9 @@ export interface AiFilterSuggestion {
   max_size: number | null;
   date_from: string | null;
   date_to: string | null;
+  date_preset?: DatePreset | null;
   deep_search: boolean | null;
+  files_only?: boolean | null;
   explanation: string;
 }
 

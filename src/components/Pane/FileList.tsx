@@ -182,6 +182,19 @@ export function renderFileIcon(entry: FileEntry, sizeClass = 'w-4 h-4') {
   }
 }
 
+function getRelativeParentDir(entryPath: string, rootPath: string): string {
+  const normRoot = rootPath.replace(/[\\/]+$/, '');
+  const idx = Math.max(entryPath.lastIndexOf('\\'), entryPath.lastIndexOf('/'));
+  if (idx <= 0) return '';
+  const parent = entryPath.slice(0, idx);
+  if (parent.toLowerCase() === normRoot.toLowerCase()) return '';
+  if (parent.toLowerCase().startsWith(normRoot.toLowerCase())) {
+    const rest = parent.slice(normRoot.length).replace(/^[\\/]+/, '');
+    return rest || '';
+  }
+  return parent;
+}
+
 export const FileList: React.FC<FileListProps> = ({
   paneId,
   tab,
@@ -245,6 +258,7 @@ export const FileList: React.FC<FileListProps> = ({
   } | null>(null);
 
   const selectedSet = new Set(tab.selectedPaths);
+  const showRelativePath = Boolean(tab.filter.deepSearch);
 
   useEffect(() => {
     if (renamingTarget && renamingTarget.paneId === paneId) {
@@ -256,13 +270,13 @@ export const FileList: React.FC<FileListProps> = ({
   const rowVirtualizer = useVirtualizer({
     count: tab.viewMode === 'details' ? entries.length : 0,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => Math.round(28 * fontScale),
+    estimateSize: () => Math.round((showRelativePath ? 38 : 28) * fontScale),
     overscan: 12,
   });
 
   useEffect(() => {
     rowVirtualizer.measure();
-  }, [fontScale, rowVirtualizer]);
+  }, [fontScale, showRelativePath, rowVirtualizer]);
 
   useEffect(() => {
     const onSelectAll = (e: Event) => {
@@ -652,9 +666,23 @@ export const FileList: React.FC<FileListProps> = ({
                         className="flex-1 min-w-0 px-1 py-0.5 text-xs rounded bg-[var(--bg-app)] border border-[var(--accent)] text-[var(--text-primary)] focus:outline-none"
                       />
                     ) : (
-                      <span className="truncate" title={entry.path}>
-                        {entry.name}
-                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate" title={entry.path}>
+                          {entry.name}
+                        </div>
+                        {showRelativePath &&
+                          (() => {
+                            const relDir = getRelativeParentDir(entry.path, tab.path);
+                            return relDir ? (
+                              <div
+                                className="truncate text-[0.625rem] font-mono-tabular text-[var(--text-muted)] leading-tight"
+                                title={relDir}
+                              >
+                                {relDir}
+                              </div>
+                            ) : null;
+                          })()}
+                      </div>
                     )}
                   </div>
                   <span
@@ -739,6 +767,18 @@ export const FileList: React.FC<FileListProps> = ({
                 >
                   {renderFileIcon(entry, 'w-8 h-8 mb-1.5')}
                   <span className="w-full text-xs truncate">{entry.name}</span>
+                  {showRelativePath &&
+                    (() => {
+                      const relDir = getRelativeParentDir(entry.path, tab.path);
+                      return relDir ? (
+                        <span
+                          className="w-full text-[0.5625rem] font-mono-tabular text-[var(--text-muted)] truncate"
+                          title={relDir}
+                        >
+                          {relDir}
+                        </span>
+                      ) : null;
+                    })()}
                   <span className="text-[0.625rem] font-mono-tabular text-[var(--text-muted)]">
                     {entry.is_dir ? 'Folder' : formatBytes(entry.size)}
                   </span>

@@ -8,6 +8,7 @@ import type {
   ColumnWidths,
   FileOpProgress,
   FilterCriteria,
+  FilterHistoryItem,
   FilterPreset,
   FolderDiffHistoryItem,
   LayoutNode,
@@ -25,6 +26,11 @@ import {
   togglePinDiffHistory,
   upsertDiffHistory,
 } from '../utils/diffHistory';
+import {
+  clearFilterHistory as clearFilterHistoryList,
+  removeFilterHistoryItem,
+  upsertFilterHistory,
+} from '../utils/filterHistory';
 import { getBaseName, getParentPath } from '../utils/format';
 import {
   closePane,
@@ -132,6 +138,7 @@ interface ExplorerStore {
   workspaces: WorkspaceConfig[];
   activeWorkspaceId: string | null;
   filterPresets: FilterPreset[];
+  filterHistory: FilterHistoryItem[];
   previewVisible: boolean;
   previewWidth: number;
   sidebarVisible: boolean;
@@ -207,6 +214,10 @@ interface ExplorerStore {
 
   addFilterPreset: (name: string, color: string, criteria: FilterCriteria) => void;
   deleteFilterPreset: (id: string) => void;
+
+  recordFilterHistory: (criteria: FilterCriteria, aiPrompt?: string) => void;
+  deleteFilterHistoryItem: (id: string) => void;
+  clearFilterHistory: () => void;
 
   saveWorkspace: (name: string) => void;
   loadWorkspace: (id: string) => void;
@@ -296,6 +307,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     workspaces: [],
     activeWorkspaceId: null,
     filterPresets: DEFAULT_PRESETS,
+    filterHistory: [],
     previewVisible: true,
     previewWidth: 340,
     sidebarVisible: true,
@@ -332,6 +344,7 @@ export const useExplorerStore = create<ExplorerStore>()(
             sessionRaw,
             wsRaw,
             presetsRaw,
+            filterHistoryRaw,
             aiRaw,
             profilesRaw,
             diffHistoryRaw,
@@ -340,6 +353,7 @@ export const useExplorerStore = create<ExplorerStore>()(
             tauriApi.loadAppData('session'),
             tauriApi.loadAppData('workspaces'),
             tauriApi.loadAppData('filter_presets'),
+            tauriApi.loadAppData('filter_history'),
             tauriApi.loadAppData('ai_config'),
             tauriApi.loadAppData('ai_profiles'),
             tauriApi.loadAppData('diff_history'),
@@ -388,6 +402,16 @@ export const useExplorerStore = create<ExplorerStore>()(
                 const parsed = JSON.parse(presetsRaw) as FilterPreset[];
                 if (Array.isArray(parsed) && parsed.length > 0) {
                   s.filterPresets = parsed;
+                }
+              } catch {
+                // Ignore
+              }
+            }
+            if (filterHistoryRaw) {
+              try {
+                const parsed = JSON.parse(filterHistoryRaw) as FilterHistoryItem[];
+                if (Array.isArray(parsed)) {
+                  s.filterHistory = parsed;
                 }
               } catch {
                 // Ignore
@@ -872,6 +896,42 @@ export const useExplorerStore = create<ExplorerStore>()(
       if (isTauri()) {
         tauriApi
           .saveAppData('filter_presets', JSON.stringify(get().filterPresets))
+          .catch(() => {});
+      }
+    },
+
+    recordFilterHistory: (criteria, aiPrompt) => {
+      const prev = get().filterHistory;
+      const next = upsertFilterHistory(prev, criteria, { aiPrompt });
+      if (next === prev) return;
+      set((s) => {
+        s.filterHistory = next;
+      });
+      if (isTauri()) {
+        tauriApi
+          .saveAppData('filter_history', JSON.stringify(get().filterHistory))
+          .catch(() => {});
+      }
+    },
+
+    deleteFilterHistoryItem: (id) => {
+      set((s) => {
+        s.filterHistory = removeFilterHistoryItem(s.filterHistory, id);
+      });
+      if (isTauri()) {
+        tauriApi
+          .saveAppData('filter_history', JSON.stringify(get().filterHistory))
+          .catch(() => {});
+      }
+    },
+
+    clearFilterHistory: () => {
+      set((s) => {
+        s.filterHistory = clearFilterHistoryList();
+      });
+      if (isTauri()) {
+        tauriApi
+          .saveAppData('filter_history', JSON.stringify(get().filterHistory))
           .catch(() => {});
       }
     },

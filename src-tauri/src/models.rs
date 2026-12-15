@@ -295,7 +295,11 @@ pub struct AiFilterSuggestion {
     pub max_size: Option<u64>,
     pub date_from: Option<String>,
     pub date_to: Option<String>,
+    #[serde(default)]
+    pub date_preset: Option<String>,
     pub deep_search: Option<bool>,
+    #[serde(default)]
+    pub files_only: Option<bool>,
     pub explanation: String,
 }
 

@@ -70,6 +70,11 @@ export function datePresetToMs(preset: DatePreset, now = Date.now()): number | n
       return now - 30 * day;
     case '1y':
       return now - 365 * day;
+    case 'after_today': {
+      const d = new Date(now);
+      d.setHours(23, 59, 59, 999);
+      return d.getTime() + 1;
+    }
     default:
       return null;
   }
@@ -159,6 +164,10 @@ export function parseSmartQuery(raw: string, now = Date.now()): ParsedSmartQuery
       const day = 86_400_000;
       if (expr === 'today') {
         result.modifiedAfterMs = datePresetToMs('today', now);
+      } else if (expr === '>today') {
+        result.modifiedAfterMs = datePresetToMs('after_today', now);
+      } else if (expr === '>now') {
+        result.modifiedAfterMs = now + 1;
       } else if (/^\d+d$/.test(expr)) {
         const days = parseInt(expr.slice(0, -1), 10);
         result.modifiedAfterMs = now - days * day;
@@ -176,12 +185,24 @@ export function parseSmartQuery(raw: string, now = Date.now()): ParsedSmartQuery
           const ms = parseDateEndMs(hi) ?? Date.parse(hi);
           if (!Number.isNaN(ms)) result.modifiedBeforeMs = ms;
         }
+      } else if (expr.startsWith('>=')) {
+        const rawDate = expr.slice(2);
+        const ms = parseDateStartMs(rawDate) ?? Date.parse(rawDate);
+        if (!Number.isNaN(ms)) result.modifiedAfterMs = ms;
       } else if (expr.startsWith('>')) {
-        const parsed = Date.parse(expr.slice(1));
-        if (!Number.isNaN(parsed)) result.modifiedAfterMs = parsed;
+        const rawDate = expr.slice(1);
+        const endMs = parseDateEndMs(rawDate);
+        const ms = endMs !== null ? endMs + 1 : Date.parse(rawDate);
+        if (!Number.isNaN(ms)) result.modifiedAfterMs = ms;
+      } else if (expr.startsWith('<=')) {
+        const rawDate = expr.slice(2);
+        const ms = parseDateEndMs(rawDate) ?? Date.parse(rawDate);
+        if (!Number.isNaN(ms)) result.modifiedBeforeMs = ms;
       } else if (expr.startsWith('<')) {
-        const parsed = Date.parse(expr.slice(1));
-        if (!Number.isNaN(parsed)) result.modifiedBeforeMs = parsed;
+        const rawDate = expr.slice(1);
+        const startMs = parseDateStartMs(rawDate);
+        const ms = startMs !== null ? startMs - 1 : Date.parse(rawDate);
+        if (!Number.isNaN(ms)) result.modifiedBeforeMs = ms;
       }
       continue;
     }
@@ -316,6 +337,8 @@ export function applyLocalFilter(
     if (parsed.isHiddenOnly && !entry.is_hidden) return false;
     if (parsed.isReadonlyOnly && !entry.is_readonly) return false;
 
+    if (criteria.filesOnly && entry.is_dir) return false;
+
     if (parsed.isFolderOnly === true && !entry.is_dir) return false;
     if (parsed.isFolderOnly === false && entry.is_dir) return false;
 
@@ -407,8 +430,14 @@ export function toDeepSearchCriteria(criteria: FilterCriteria): DeepSearchCriter
         };
 
   let kindFilter: string | null = criteria.category === 'all' ? null : criteria.category;
-  if (!kindFilter && parsed.isFolderOnly === true) kindFilter = 'folder';
-  if (!kindFilter && parsed.isFolderOnly === false) kindFilter = 'file';
+  if (criteria.filesOnly) {
+    if (!kindFilter || kindFilter === 'folder') {
+      kindFilter = 'file';
+    }
+  } else {
+    if (!kindFilter && parsed.isFolderOnly === true) kindFilter = 'folder';
+    if (!kindFilter && parsed.isFolderOnly === false) kindFilter = 'file';
+  }
 
   const dateMs = datePresetToMs(criteria.datePreset);
   const fromMs = criteria.dateFrom ? parseDateStartMs(criteria.dateFrom) : null;
@@ -441,6 +470,7 @@ export function toDeepSearchCriteria(criteria: FilterCriteria): DeepSearchCriter
 export function hasActiveFilter(criteria: FilterCriteria): boolean {
   return (
     criteria.query.trim() !== '' ||
+    Boolean(criteria.filesOnly) ||
     criteria.category !== 'all' ||
     criteria.minSize !== null ||
     criteria.maxSize !== null ||

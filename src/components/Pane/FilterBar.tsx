@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookmarkPlus,
+  FileText,
   Filter,
   FolderSearch,
+  History,
   Loader2,
   Search,
   SlidersHorizontal,
@@ -20,7 +22,8 @@ import type {
   FilterMode,
 } from '../../types/explorer';
 import { CATEGORY_LABELS, hasActiveFilter } from '../../utils/filterEngine';
-import { formatBytes } from '../../utils/format';
+import { normalizeFilterKey } from '../../utils/filterHistory';
+import { formatBytes, formatDateTime } from '../../utils/format';
 import { DEFAULT_FILTER } from '../../utils/layoutTree';
 
 interface FilterBarProps {
@@ -52,6 +55,7 @@ const DATE_LABELS: Record<DatePreset, string> = {
   '7d': '7 ngày qua',
   '30d': '30 ngày qua',
   '1y': '1 năm qua',
+  after_today: 'Sau hôm nay (> hiện tại)',
 };
 
 export const FilterBar: React.FC<FilterBarProps> = ({
@@ -62,15 +66,43 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onStopSearch,
   onUpdateFilter,
 }) => {
-  const { filterPresets, addFilterPreset, deleteFilterPreset, pushToast, aiConfig, openAiSettings } =
-    useExplorerStore();
+  const {
+    filterPresets,
+    addFilterPreset,
+    deleteFilterPreset,
+    filterHistory,
+    recordFilterHistory,
+    deleteFilterHistoryItem,
+    clearFilterHistory,
+    pushToast,
+    aiConfig,
+    openAiSettings,
+  } = useExplorerStore();
 
   const [advOpen, setAdvOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [presetName, setPresetName] = useState('');
+  const lastRecordedKeyRef = useRef<string>('');
+
+  const active = hasActiveFilter(criteria);
+
+  // Tự động lưu lịch sử lọc sau khi ngừng thao tác 1500ms
+  useEffect(() => {
+    if (!active) return;
+    const key = normalizeFilterKey(criteria);
+    if (key === lastRecordedKeyRef.current) return;
+
+    const timer = setTimeout(() => {
+      lastRecordedKeyRef.current = key;
+      recordFilterHistory(criteria);
+    }, 1500);
+
+    return () => clearTimeout(timer);
+  }, [active, criteria, recordFilterHistory]);
 
   const handleAiFilter = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,19 +113,27 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     }
     setAiLoading(true);
     try {
+      const promptText = aiPrompt.trim();
       const today = new Date().toISOString().slice(0, 10);
-      const s = await tauriApi.aiNaturalFilter(aiConfig, aiPrompt.trim(), today);
-      onUpdateFilter({
+      const s = await tauriApi.aiNaturalFilter(aiConfig, promptText, today);
+      const nextFilesOnly = Boolean(s.files_only || s.category === 'file' || criteria.filesOnly);
+      const nextDeepSearch = Boolean(s.deep_search || nextFilesOnly);
+      const nextPartial: Partial<FilterCriteria> = {
         query: s.query ?? '',
         mode: s.mode || 'substring',
         category: s.category || 'all',
         minSize: s.min_size ?? null,
         maxSize: s.max_size ?? null,
-        datePreset: 'all',
+        datePreset: s.date_preset || 'all',
         dateFrom: s.date_from ?? null,
         dateTo: s.date_to ?? null,
-        deepSearch: Boolean(s.deep_search),
-      });
+        deepSearch: nextDeepSearch,
+        filesOnly: nextFilesOnly,
+      };
+      onUpdateFilter(nextPartial);
+      const fullNext = { ...DEFAULT_FILTER, ...criteria, ...nextPartial };
+      lastRecordedKeyRef.current = normalizeFilterKey(fullNext);
+      recordFilterHistory(fullNext, promptText);
       pushToast('success', s.explanation || 'Đã áp dụng bộ lọc AI');
       setAiOpen(false);
     } catch (err) {
@@ -102,8 +142,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       setAiLoading(false);
     }
   };
-
-  const active = hasActiveFilter(criteria);
 
   const cycleMode = () => {
     const order: FilterMode[] = ['substring', 'glob', 'regex'];
@@ -136,6 +174,12 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             type="text"
             value={criteria.query}
             onChange={(e) => onUpdateFilter({ query: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && active) {
+                lastRecordedKeyRef.current = normalizeFilterKey(criteria);
+                recordFilterHistory(criteria);
+              }
+            }}
             placeholder={
               criteria.mode === 'substring'
                 ? 'Lọc: A;B (hoặc), !(A;B) (loại trừ), ext:ts size:>1mb (Ctrl+F)'
@@ -165,6 +209,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               setAiOpen((v) => !v);
               setAdvOpen(false);
               setPresetsOpen(false);
+              setHistoryOpen(false);
             }}
             title="Lọc file bằng ngôn ngữ tự nhiên (Local AI)"
             className={`h-7 px-2 rounded text-[0.6875rem] font-medium border flex items-center gap-1 cursor-pointer transition-colors ${
@@ -262,6 +307,35 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           </button>
         )}
 
+        {/* Flat Files Only Toggle */}
+        <button
+          type="button"
+          onClick={() => {
+            const nextFilesOnly = !criteria.filesOnly;
+            onUpdateFilter(
+              nextFilesOnly
+                ? {
+                    filesOnly: true,
+                    deepSearch: true,
+                    ...(criteria.category === 'folder' ? { category: 'all' } : {}),
+                  }
+                : {
+                    filesOnly: false,
+                    deepSearch: false,
+                  },
+            );
+          }}
+          title="Chỉ lọc file và hiển thị phẳng toàn bộ kết quả từ thư mục con"
+          className={`h-7 px-2 rounded text-[0.6875rem] font-medium border flex items-center gap-1 cursor-pointer transition-colors ${
+            criteria.filesOnly
+              ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+              : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <FileText className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Chỉ file</span>
+        </button>
+
         {/* Advanced Filter Popover Trigger */}
         <div className="relative">
           <button
@@ -269,6 +343,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             onClick={() => {
               setAdvOpen((v) => !v);
               setPresetsOpen(false);
+              setHistoryOpen(false);
+              setAiOpen(false);
             }}
             title="Bộ lọc nâng cao"
             className={`h-7 px-2 rounded text-[0.6875rem] font-medium border flex items-center gap-1 cursor-pointer transition-colors ${
@@ -297,7 +373,12 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                     <button
                       key={cat}
                       type="button"
-                      onClick={() => onUpdateFilter({ category: cat })}
+                      onClick={() =>
+                        onUpdateFilter({
+                          category: cat,
+                          ...(cat === 'folder' ? { filesOnly: false } : {}),
+                        })
+                      }
                       className={`px-2 py-0.5 rounded text-[0.6875rem] border cursor-pointer transition-colors ${
                         criteria.category === cat
                           ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
@@ -411,6 +492,104 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           )}
         </div>
 
+        {/* Filter History */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setHistoryOpen((v) => !v);
+              setPresetsOpen(false);
+              setAdvOpen(false);
+              setAiOpen(false);
+            }}
+            title="Lịch sử lọc trước đó"
+            className={`h-7 px-2 rounded text-[0.6875rem] font-medium border flex items-center gap-1 cursor-pointer transition-colors ${
+              historyOpen
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+          </button>
+
+          {historyOpen && (
+            <div
+              className="absolute right-0 top-full mt-1 w-80 rounded-lg border shadow-xl z-50 p-2 text-xs space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[0.6875rem] font-semibold text-[var(--text-secondary)]">
+                  Lịch sử lọc ({filterHistory.length})
+                </span>
+                {filterHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearFilterHistory();
+                      lastRecordedKeyRef.current = '';
+                      pushToast('info', 'Đã xóa toàn bộ lịch sử lọc');
+                    }}
+                    className="text-[0.6875rem] text-[var(--destructive)] hover:underline cursor-pointer flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Xóa tất cả</span>
+                  </button>
+                )}
+              </div>
+
+              {filterHistory.length === 0 ? (
+                <div className="px-2 py-4 text-center text-[0.6875rem] text-[var(--text-muted)]">
+                  Chưa có lịch sử lọc nào.
+                </div>
+              ) : (
+                <div className="space-y-1 max-h-64 overflow-y-auto">
+                  {filterHistory.map((item) => (
+                    <div
+                      key={item.id}
+                      className="group flex items-start justify-between gap-1.5 px-2 py-1.5 rounded hover:bg-[var(--bg-hover)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const applied = { ...DEFAULT_FILTER, ...item.criteria };
+                          lastRecordedKeyRef.current = normalizeFilterKey(applied);
+                          onUpdateFilter(applied);
+                          recordFilterHistory(applied, item.aiPrompt);
+                          setHistoryOpen(false);
+                        }}
+                        className="flex-1 min-w-0 text-left cursor-pointer space-y-0.5"
+                      >
+                        <div className="text-[var(--text-primary)] font-medium truncate">
+                          {item.summary}
+                        </div>
+                        {item.aiPrompt && (
+                          <div className="text-[0.625rem] text-[var(--accent)] truncate">
+                            AI: &ldquo;{item.aiPrompt}&rdquo;
+                          </div>
+                        )}
+                        <div className="text-[0.625rem] font-mono-tabular text-[var(--text-muted)]">
+                          {formatDateTime(item.lastUsedAt)} • {item.useCount} lần
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        title="Xóa mục này"
+                        onClick={() => deleteFilterHistoryItem(item.id)}
+                        className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--destructive)] hover:bg-[var(--destructive-soft)] cursor-pointer shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* Filter Presets */}
         <div className="relative">
           <button
@@ -418,6 +597,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             onClick={() => {
               setPresetsOpen((v) => !v);
               setAdvOpen(false);
+              setHistoryOpen(false);
+              setAiOpen(false);
             }}
             title="Bộ lọc đã lưu (Filter Presets)"
             className="h-7 px-2 rounded text-[0.6875rem] font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
@@ -508,8 +689,21 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         criteria.maxSize !== null ||
         criteria.datePreset !== 'all' ||
         Boolean(criteria.dateFrom || criteria.dateTo) ||
+        Boolean(criteria.filesOnly) ||
         criteria.deepSearch) && (
         <div className="flex flex-wrap items-center gap-1 text-[0.6875rem]">
+          {criteria.filesOnly && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
+              Chỉ file
+              <button
+                type="button"
+                onClick={() => onUpdateFilter({ filesOnly: false })}
+                className="cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
           {criteria.deepSearch && (
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--accent-cta-soft)] text-[var(--accent-cta)]">
               Deep Search
