@@ -34,9 +34,15 @@ export const PaneContainer: React.FC<PaneContainerProps> = ({ pane }) => {
   const [searching, setSearching] = useState(false);
   const [scannedCount, setScannedCount] = useState(0);
   const [folderSizes, setFolderSizes] = useState<Record<string, number>>({});
+  const [sortFolderSizes, setSortFolderSizes] = useState<Record<string, number>>({});
+  const [folderSizeProgress, setFolderSizeProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
 
   const activeSearchIdRef = useRef<string | null>(null);
   const folderSizeReqRef = useRef<string | null>(null);
+  const prevDirPathRef = useRef<string>('');
 
   const fetchDirectory = useCallback(async () => {
     if (!activeTab) return;
@@ -126,48 +132,136 @@ export const PaneContainer: React.FC<PaneContainerProps> = ({ pane }) => {
     }
   };
 
-  // Async background folder size calculation for current directory
+  // Async background folder size calculation for current directory (batched & sort-stable)
   useEffect(() => {
-    setFolderSizes({});
-    if (!isTauri() || !activeTab || activeTab.filter.deepSearch) return;
+    const currentPath = activeTab?.path ?? '';
+    const pathChanged = prevDirPathRef.current !== currentPath;
+    if (pathChanged) {
+      prevDirPathRef.current = currentPath;
+      setFolderSizes({});
+      setSortFolderSizes({});
+      setFolderSizeProgress(null);
+    }
+
+    if (!isTauri() || !activeTab || activeTab.filter.deepSearch) {
+      setFolderSizeProgress(null);
+      return;
+    }
 
     const folderPaths = rawEntries.filter((e) => e.is_dir).map((e) => e.path);
-    if (folderPaths.length === 0) return;
+    if (folderPaths.length === 0) {
+      setFolderSizeProgress(null);
+      return;
+    }
 
     const reqId = genId('fsize');
     folderSizeReqRef.current = reqId;
     let unlisten: (() => void) | null = null;
+    let disposed = false;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingBatch: Record<string, number> = {};
+    const receivedPaths = new Set<string>();
+
+    const flushDisplay = () => {
+      flushTimer = null;
+      if (disposed) return;
+      const batch = pendingBatch;
+      pendingBatch = {};
+      if (Object.keys(batch).length > 0) {
+        setFolderSizes((prev) => ({ ...prev, ...batch }));
+      }
+      setFolderSizeProgress({
+        done: receivedPaths.size,
+        total: folderPaths.length,
+      });
+    };
 
     const run = async () => {
       unlisten = await tauriApi.onFolderSizeUpdate((payload) => {
-        if (payload.request_id !== reqId) return;
-        setFolderSizes((prev) => ({ ...prev, [payload.path]: payload.size }));
+        if (disposed || payload.request_id !== reqId) return;
+        pendingBatch[payload.path] = payload.size;
+        receivedPaths.add(payload.path);
+
+        if (receivedPaths.size >= folderPaths.length) {
+          if (flushTimer) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+          const batch = pendingBatch;
+          pendingBatch = {};
+          setFolderSizes((prev) => {
+            const next = { ...prev, ...batch };
+            setSortFolderSizes(next);
+            return next;
+          });
+          setFolderSizeProgress(null);
+        } else if (!flushTimer) {
+          flushTimer = setTimeout(flushDisplay, 180);
+        }
       });
       await tauriApi.calculateFolderSizes(reqId, folderPaths).catch(() => {});
+      if (!disposed && receivedPaths.size > 0 && receivedPaths.size < folderPaths.length) {
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        const batch = pendingBatch;
+        pendingBatch = {};
+        setFolderSizes((prev) => {
+          const next = { ...prev, ...batch };
+          setSortFolderSizes(next);
+          return next;
+        });
+        setFolderSizeProgress(null);
+      }
     };
     run();
 
     return () => {
+      disposed = true;
+      if (flushTimer) clearTimeout(flushTimer);
       if (unlisten) unlisten();
       tauriApi.cancelFolderSizes(reqId).catch(() => {});
     };
   }, [rawEntries, activeTab?.path, activeTab?.filter.deepSearch]);
 
+  const tabFilter = activeTab?.filter;
+  const tabSortBy = activeTab?.sortBy ?? 'name';
+  const tabSortOrder = activeTab?.sortOrder ?? 'asc';
+  const sortSizesForMemo = tabSortBy === 'size' ? sortFolderSizes : null;
+
+  // Đồng bộ ngay kích thước mới nhất khi người dùng đổi sang sort theo size
+  useEffect(() => {
+    if (tabSortBy === 'size') {
+      setSortFolderSizes(folderSizes);
+    }
+  }, [tabSortBy, tabSortOrder]);
+
   const displayedEntries = useMemo(() => {
-    if (!activeTab) return [];
-    const base = activeTab.filter.deepSearch
+    if (!tabFilter) return [];
+    const base = tabFilter.deepSearch
       ? deepEntries
       : applyLocalFilter(rawEntries, {
-          ...activeTab.filter,
+          ...tabFilter,
           includeHidden: effectiveIncludeHidden,
         });
-    const enriched = base.map((entry) =>
-      entry.is_dir && folderSizes[entry.path] !== undefined
-        ? { ...entry, size: folderSizes[entry.path] }
-        : entry,
-    );
-    return sortEntries(enriched, activeTab.sortBy, activeTab.sortOrder);
-  }, [rawEntries, deepEntries, folderSizes, activeTab, effectiveIncludeHidden]);
+    const enriched = sortSizesForMemo
+      ? base.map((entry) =>
+          entry.is_dir && sortSizesForMemo[entry.path] !== undefined
+            ? { ...entry, size: sortSizesForMemo[entry.path] }
+            : entry,
+        )
+      : base;
+    return sortEntries(enriched, tabSortBy, tabSortOrder);
+  }, [
+    rawEntries,
+    deepEntries,
+    tabFilter,
+    tabSortBy,
+    tabSortOrder,
+    effectiveIncludeHidden,
+    sortSizesForMemo,
+  ]);
 
   const selectedSize = useMemo(() => {
     if (!activeTab || activeTab.selectedPaths.length === 0) return 0;
@@ -229,6 +323,22 @@ export const PaneContainer: React.FC<PaneContainerProps> = ({ pane }) => {
           {searching && (
             <span className="text-[var(--accent-cta)]">
               Đã quét {scannedCount.toLocaleString()}...
+            </span>
+          )}
+          {folderSizeProgress && folderSizeProgress.done < folderSizeProgress.total && (
+            <span className="text-[var(--text-muted)] flex items-center gap-1.5">
+              <span>
+                Đang tính kích thước ({folderSizeProgress.done}/{folderSizeProgress.total})...
+              </span>
+              {tabSortBy === 'size' && (
+                <button
+                  type="button"
+                  onClick={() => setSortFolderSizes(folderSizes)}
+                  className="text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  Sắp xếp ngay
+                </button>
+              )}
             </span>
           )}
         </div>
