@@ -6,6 +6,7 @@ mod win_menu {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use windows::core::{Interface, PCSTR, PCWSTR, PSTR, PWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -23,9 +24,11 @@ mod win_menu {
         GetCursorPos, GetWindowLongPtrW, InsertMenuW, PostMessageW, RegisterClassW,
         SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenuEx, GWLP_USERDATA, HMENU,
         MF_BYPOSITION, MF_SEPARATOR, MF_STRING, SW_SHOW, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-        WINDOW_EX_STYLE, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_NULL,
-        WNDCLASSW, WS_POPUP,
+        WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_NULL, WNDCLASSW,
+        WS_EX_TOOLWINDOW, WS_POPUP,
     };
+
+    pub static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 
     const ID_CMD_FIRST: u32 = 1;
     const ID_CMD_LAST: u32 = 0x7FFF;
@@ -85,7 +88,7 @@ mod win_menu {
         DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 
-    unsafe fn create_helper_window() -> Result<HWND, String> {
+    unsafe fn create_helper_window(owner_hwnd: HWND) -> Result<HWND, String> {
         let class_name = to_wide("XExplorerContextMenuHelper");
         let hinstance = GetModuleHandleW(None).map_err(|e| e.to_string())?;
 
@@ -98,7 +101,7 @@ mod win_menu {
         let _ = RegisterClassW(&wc);
 
         CreateWindowExW(
-            WINDOW_EX_STYLE(0),
+            WS_EX_TOOLWINDOW,
             PCWSTR(class_name.as_ptr()),
             PCWSTR(class_name.as_ptr()),
             WS_POPUP,
@@ -106,7 +109,7 @@ mod win_menu {
             0,
             0,
             0,
-            None,
+            owner_hwnd,
             None,
             hinstance,
             None,
@@ -171,7 +174,8 @@ mod win_menu {
         }
     }
 
-    unsafe fn run_context_menu(
+    pub unsafe fn run_context_menu(
+        owner_hwnd: HWND,
         paths: Vec<String>,
         is_background: bool,
         shift_held: bool,
@@ -191,7 +195,7 @@ mod win_menu {
             }
         }
 
-        let _ = OleInitialize(None);
+        let ole_hr = OleInitialize(None);
 
         let result = (|| -> Result<ContextMenuResult, String> {
             let mut full_pidls: Vec<*mut ITEMIDLIST> = Vec::new();
@@ -256,7 +260,7 @@ mod win_menu {
                 }
             };
 
-            let helper_hwnd = create_helper_window()?;
+            let helper_hwnd = create_helper_window(owner_hwnd)?;
             let mut hook_state = Box::new(MenuHookState {
                 cm2: cm.cast::<IContextMenu2>().ok(),
                 cm3: cm.cast::<IContextMenu3>().ok(),
@@ -287,7 +291,7 @@ mod win_menu {
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
-            let _ = SetForegroundWindow(helper_hwnd);
+            let _ = SetForegroundWindow(owner_hwnd);
 
             let selected_cmd = TrackPopupMenuEx(
                 hmenu,
@@ -297,7 +301,7 @@ mod win_menu {
                 helper_hwnd,
                 None,
             );
-            let _ = PostMessageW(helper_hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(owner_hwnd, WM_NULL, WPARAM(0), LPARAM(0));
 
             let cmd_id = selected_cmd.0 as u32;
             let outcome = if cmd_id == 0 {
@@ -329,11 +333,11 @@ mod win_menu {
                             path: single_path.clone(),
                         }
                     } else {
-                        invoke_shell_command(&cm, helper_hwnd, offset, &pt)?;
+                        invoke_shell_command(&cm, owner_hwnd, offset, &pt)?;
                         ContextMenuResult::HandledByShell
                     }
                 } else {
-                    invoke_shell_command(&cm, helper_hwnd, offset, &pt)?;
+                    invoke_shell_command(&cm, owner_hwnd, offset, &pt)?;
                     ContextMenuResult::HandledByShell
                 }
             } else {
@@ -349,7 +353,9 @@ mod win_menu {
             Ok(outcome)
         })();
 
-        OleUninitialize();
+        if ole_hr.is_ok() {
+            OleUninitialize();
+        }
         result
     }
 
@@ -375,54 +381,82 @@ mod win_menu {
             .map_err(|e| format!("InvokeCommand lỗi: {}", e))
     }
 
-    pub fn show_menu_on_sta(
+    pub async fn show_menu_on_main_thread(
+        window: tauri::Window,
         paths: Vec<String>,
         is_background: bool,
         shift_held: bool,
     ) -> Result<ContextMenuResult, String> {
-        let handle = std::thread::spawn(move || unsafe {
-            run_context_menu(paths, is_background, shift_held)
+        if MENU_OPEN
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Ok(ContextMenuResult::None);
+        }
+
+        let raw_hwnd = match window.hwnd() {
+            Ok(h) => h,
+            Err(e) => {
+                MENU_OPEN.store(false, Ordering::SeqCst);
+                return Err(e.to_string());
+            }
+        };
+        let owner_hwnd_val = raw_hwnd.0 as isize;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        let dispatch_res = window.run_on_main_thread(move || {
+            let res = unsafe {
+                run_context_menu(
+                    HWND(owner_hwnd_val as *mut _),
+                    paths,
+                    is_background,
+                    shift_held,
+                )
+            };
+            MENU_OPEN.store(false, Ordering::SeqCst);
+            let _ = tx.send(res);
         });
-        handle
-            .join()
-            .map_err(|_| "Context menu thread panicked".to_string())?
+
+        if let Err(e) = dispatch_res {
+            MENU_OPEN.store(false, Ordering::SeqCst);
+            return Err(e.to_string());
+        }
+
+        rx.await
+            .map_err(|_| "Context menu channel closed".to_string())?
     }
 }
 
 #[tauri::command]
 pub async fn show_shell_context_menu(
+    window: tauri::Window,
     paths: Vec<String>,
     shift_held: bool,
 ) -> Result<ContextMenuResult, String> {
     #[cfg(windows)]
     {
-        tokio::task::spawn_blocking(move || win_menu::show_menu_on_sta(paths, false, shift_held))
-            .await
-            .map_err(|e| e.to_string())?
+        win_menu::show_menu_on_main_thread(window, paths, false, shift_held).await
     }
     #[cfg(not(windows))]
     {
-        let _ = (paths, shift_held);
+        let _ = (window, paths, shift_held);
         Ok(ContextMenuResult::FallbackNeeded)
     }
 }
 
 #[tauri::command]
 pub async fn show_background_context_menu(
+    window: tauri::Window,
     dir_path: String,
     shift_held: bool,
 ) -> Result<ContextMenuResult, String> {
     #[cfg(windows)]
     {
-        tokio::task::spawn_blocking(move || {
-            win_menu::show_menu_on_sta(vec![dir_path], true, shift_held)
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        win_menu::show_menu_on_main_thread(window, vec![dir_path], true, shift_held).await
     }
     #[cfg(not(windows))]
     {
-        let _ = (dir_path, shift_held);
+        let _ = (window, dir_path, shift_held);
         Ok(ContextMenuResult::FallbackNeeded)
     }
 }
