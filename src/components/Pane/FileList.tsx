@@ -264,6 +264,21 @@ export const FileList: React.FC<FileListProps> = ({
     rowVirtualizer.measure();
   }, [fontScale, rowVirtualizer]);
 
+  useEffect(() => {
+    const onSelectAll = (e: Event) => {
+      const custom = e as CustomEvent<{ paneId?: string }>;
+      if (custom.detail?.paneId === paneId) {
+        setSelectedPaths(
+          paneId,
+          tab.id,
+          entries.map((item) => item.path),
+        );
+      }
+    };
+    window.addEventListener('xexplorer:select-all', onSelectAll);
+    return () => window.removeEventListener('xexplorer:select-all', onSelectAll);
+  }, [paneId, tab.id, entries, setSelectedPaths]);
+
   const handleSort = (field: SortField) => {
     updateTabState(paneId, tab.id, (t) => {
       if (t.sortBy === field) {

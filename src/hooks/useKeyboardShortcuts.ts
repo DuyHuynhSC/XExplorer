@@ -68,6 +68,14 @@ export function useKeyboardShortcuts() {
             e.preventDefault();
             store.toggleShowHiddenFiles();
             return;
+          case 'a':
+            if (!typing && pane) {
+              e.preventDefault();
+              window.dispatchEvent(
+                new CustomEvent('xexplorer:select-all', { detail: { paneId: pane.id } }),
+              );
+            }
+            return;
           case 'c':
             if (!typing && tab && tab.selectedPaths.length > 0) {
               e.preventDefault();
