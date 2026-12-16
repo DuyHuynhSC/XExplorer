@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { DiffLine } from '../types/explorer';
 import {
+  applyHunkMerge,
   buildSideBySideRows,
   collapseEqualRows,
+  computeDiffStatsFromLines,
   computeInlineWordDiff,
+  extractSideTextFromLines,
 } from './diffView';
 
 describe('diffView utilities', () => {
@@ -60,5 +63,40 @@ describe('diffView utilities', () => {
     // index 0..7 are >2 lines away from change at 10 -> collapsed (8 items)
     expect(collapsed[0]).toMatchObject({ type: 'collapsed', count: 8 });
     expect(collapsed.filter((x) => x.type === 'row')).toHaveLength(4); // indices 8,9,10,11
+  });
+
+  it('merges a hunk left-to-right and right-to-left with line renumbering and text extraction', () => {
+    const lines: DiffLine[] = [
+      { kind: 'equal', left_line: 1, right_line: 1, text: 'head' },
+      { kind: 'removed', left_line: 2, right_line: null, text: 'left-only' },
+      { kind: 'added', left_line: null, right_line: 2, text: 'right-1' },
+      { kind: 'added', left_line: null, right_line: 3, text: 'right-2' },
+      { kind: 'equal', left_line: 3, right_line: 4, text: 'tail' },
+    ];
+
+    const l2r = applyHunkMerge(lines, 0, 'left_to_right');
+    expect(extractSideTextFromLines(l2r, 'left')).toBe('head\nleft-only\ntail');
+    expect(extractSideTextFromLines(l2r, 'right')).toBe('head\nleft-only\ntail');
+    expect(computeDiffStatsFromLines(l2r)).toEqual({
+      added: 0,
+      removed: 0,
+      unchanged: 3,
+      hunk_count: 0,
+    });
+    expect(l2r.map((l) => [l.left_line, l.right_line])).toEqual([
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ]);
+
+    const r2l = applyHunkMerge(lines, 0, 'right_to_left');
+    expect(extractSideTextFromLines(r2l, 'left')).toBe('head\nright-1\nright-2\ntail');
+    expect(extractSideTextFromLines(r2l, 'right')).toBe('head\nright-1\nright-2\ntail');
+    expect(r2l.map((l) => [l.left_line, l.right_line])).toEqual([
+      [1, 1],
+      [2, 2],
+      [3, 3],
+      [4, 4],
+    ]);
   });
 });

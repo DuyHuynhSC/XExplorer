@@ -1,4 +1,4 @@
-import type { DiffLine } from '../types/explorer';
+import type { DiffLine, FileDiffStats } from '../types/explorer';
 
 export interface SideBySideRow {
   kind: 'equal' | 'change';
@@ -180,4 +180,124 @@ export function collapseEqualRows<T>(
   }
 
   return result;
+}
+
+export function applyHunkMerge(
+  lines: DiffLine[],
+  targetHunkIndex: number,
+  direction: 'left_to_right' | 'right_to_left',
+): DiffLine[] {
+  const merged: DiffLine[] = [];
+  let i = 0;
+  let hunkCounter = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.kind === 'equal') {
+      merged.push({ ...line });
+      i += 1;
+      continue;
+    }
+
+    const currentHunk = hunkCounter++;
+    const hunkLines: DiffLine[] = [];
+    while (i < lines.length && lines[i].kind !== 'equal') {
+      hunkLines.push(lines[i]);
+      i += 1;
+    }
+
+    if (currentHunk !== targetHunkIndex) {
+      for (const hl of hunkLines) {
+        merged.push({ ...hl });
+      }
+      continue;
+    }
+
+    for (const hl of hunkLines) {
+      if (direction === 'left_to_right') {
+        if (hl.kind === 'removed') {
+          merged.push({
+            kind: 'equal',
+            left_line: hl.left_line,
+            right_line: hl.left_line,
+            text: hl.text,
+          });
+        }
+      } else {
+        if (hl.kind === 'added') {
+          merged.push({
+            kind: 'equal',
+            left_line: hl.right_line,
+            right_line: hl.right_line,
+            text: hl.text,
+          });
+        }
+      }
+    }
+  }
+
+  let leftNum = 1;
+  let rightNum = 1;
+  return merged.map((l) => {
+    if (l.kind === 'equal') {
+      return {
+        ...l,
+        left_line: leftNum++,
+        right_line: rightNum++,
+      };
+    }
+    if (l.kind === 'removed') {
+      return {
+        ...l,
+        left_line: leftNum++,
+        right_line: null,
+      };
+    }
+    return {
+      ...l,
+      left_line: null,
+      right_line: rightNum++,
+    };
+  });
+}
+
+export function computeDiffStatsFromLines(lines: DiffLine[]): FileDiffStats {
+  let added = 0;
+  let removed = 0;
+  let unchanged = 0;
+  let hunk_count = 0;
+  let inHunk = false;
+
+  for (const l of lines) {
+    if (l.kind === 'equal') {
+      unchanged += 1;
+      inHunk = false;
+    } else {
+      if (l.kind === 'added') added += 1;
+      else if (l.kind === 'removed') removed += 1;
+      if (!inHunk) {
+        hunk_count += 1;
+        inHunk = true;
+      }
+    }
+  }
+
+  return { added, removed, unchanged, hunk_count };
+}
+
+export function extractSideTextFromLines(
+  lines: DiffLine[],
+  side: 'left' | 'right',
+): string {
+  const out: string[] = [];
+  for (const l of lines) {
+    if (l.kind === 'equal') {
+      out.push(l.text);
+    } else if (side === 'left' && l.kind === 'removed') {
+      out.push(l.text);
+    } else if (side === 'right' && l.kind === 'added') {
+      out.push(l.text);
+    }
+  }
+  return out.join('\n');
 }

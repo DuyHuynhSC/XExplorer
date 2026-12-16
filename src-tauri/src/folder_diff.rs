@@ -898,6 +898,231 @@ pub async fn sync_diff_files(items: Vec<SyncDiffItem>) -> Result<SyncDiffResult,
     .map_err(|e| format!("Lỗi đồng bộ file: {}", e))?
 }
 
+fn detect_eol_and_trailing(existing_bytes: Option<&[u8]>, encoding_hint: Option<&str>) -> (&'static str, bool) {
+    let Some(bytes) = existing_bytes else {
+        return ("\r\n", true);
+    };
+    if bytes.is_empty() {
+        return ("\r\n", false);
+    }
+
+    let is_utf16_le = (bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+        || encoding_hint.map(|h| h.eq_ignore_ascii_case("UTF-16 LE")).unwrap_or(false);
+    let is_utf16_be = (bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+        || encoding_hint.map(|h| h.eq_ignore_ascii_case("UTF-16 BE")).unwrap_or(false);
+
+    if is_utf16_le || is_utf16_be {
+        let (decoded, _) = decode_text_auto(bytes, encoding_hint);
+        let eol = if decoded.contains("\r\n") {
+            "\r\n"
+        } else if decoded.contains('\n') {
+            "\n"
+        } else {
+            "\r\n"
+        };
+        let trailing = decoded.ends_with('\n');
+        return (eol, trailing);
+    }
+
+    let has_crlf = bytes.windows(2).any(|w| w == b"\r\n");
+    let has_lf = bytes.contains(&b'\n');
+    let eol = if has_crlf {
+        "\r\n"
+    } else if has_lf {
+        "\n"
+    } else {
+        "\r\n"
+    };
+    let trailing = bytes.ends_with(b"\n");
+    (eol, trailing)
+}
+
+pub fn encode_text_preserving_format(
+    existing_bytes: Option<&[u8]>,
+    new_text: &str,
+    encoding_hint: Option<&str>,
+) -> Vec<u8> {
+    let (eol, trailing_newline) = detect_eol_and_trailing(existing_bytes, encoding_hint);
+    let normalized = new_text.replace("\r\n", "\n");
+    let mut formatted = if eol == "\r\n" {
+        normalized.replace('\n', "\r\n")
+    } else {
+        normalized
+    };
+    if trailing_newline && !formatted.is_empty() && !formatted.ends_with('\n') {
+        formatted.push_str(eol);
+    }
+
+    let has_utf8_bom = existing_bytes
+        .map(|b| b.starts_with(&[0xEF, 0xBB, 0xBF]))
+        .unwrap_or(false);
+    let has_utf16_le_bom = existing_bytes
+        .map(|b| b.starts_with(&[0xFF, 0xFE]))
+        .unwrap_or(false);
+    let has_utf16_be_bom = existing_bytes
+        .map(|b| b.starts_with(&[0xFE, 0xFF]))
+        .unwrap_or(false);
+
+    let hint_lower = encoding_hint.unwrap_or("").trim().to_ascii_lowercase();
+
+    if has_utf16_le_bom || hint_lower == "utf-16 le" || hint_lower == "utf-16le" {
+        let mut out = vec![0xFFu8, 0xFEu8];
+        for unit in formatted.encode_utf16() {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        return out;
+    }
+
+    if has_utf16_be_bom || hint_lower == "utf-16 be" || hint_lower == "utf-16be" {
+        let mut out = vec![0xFEu8, 0xFFu8];
+        for unit in formatted.encode_utf16() {
+            out.extend_from_slice(&unit.to_be_bytes());
+        }
+        return out;
+    }
+
+    if has_utf8_bom || hint_lower == "utf-8 bom" {
+        let mut out = vec![0xEFu8, 0xBB, 0xBF];
+        out.extend_from_slice(formatted.as_bytes());
+        return out;
+    }
+
+    let enc = match hint_lower.as_str() {
+        "shift-jis" | "shift_jis" => Some(encoding_rs::SHIFT_JIS),
+        "euc-jp" | "euc_jp" => Some(encoding_rs::EUC_JP),
+        "iso-2022-jp" | "iso_2022_jp" => Some(encoding_rs::ISO_2022_JP),
+        _ => None,
+    };
+
+    if let Some(encoding) = enc {
+        let (cow, _, _) = encoding.encode(&formatted);
+        return cow.into_owned();
+    }
+
+    formatted.into_bytes()
+}
+
+pub fn save_diff_file_content_sync(
+    path: &Path,
+    content: &str,
+    encoding_hint: Option<&str>,
+) -> Result<u64, String> {
+    let existing = fs::read(path).ok();
+    let bytes = encode_text_preserving_format(existing.as_deref(), content, encoding_hint);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Không thể tạo thư mục cha {}: {}", parent.display(), e))?;
+    }
+    fs::write(path, &bytes).map_err(|e| format!("Lỗi ghi tệp {}: {}", path.display(), e))?;
+    Ok(bytes.len() as u64)
+}
+
+#[tauri::command]
+pub async fn save_diff_file_content(
+    path: String,
+    content: String,
+    encoding_hint: Option<String>,
+) -> Result<u64, String> {
+    tokio::task::spawn_blocking(move || {
+        save_diff_file_content_sync(Path::new(&path), &content, encoding_hint.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Lỗi lưu tệp: {}", e))?
+}
+
+pub fn recheck_diff_entry_sync(
+    left_dir: &Path,
+    right_dir: &Path,
+    rel_path: &str,
+    compare_mode: &str,
+) -> FolderDiffEntry {
+    let rel_os = rel_path.replace('/', "\\");
+    let left_p = left_dir.join(&rel_os);
+    let right_p = right_dir.join(&rel_os);
+
+    let left_meta = fs::metadata(&left_p).ok().filter(|m| m.is_file());
+    let right_meta = fs::metadata(&right_p).ok().filter(|m| m.is_file());
+
+    let left_size = left_meta.as_ref().map(|m| m.len());
+    let right_size = right_meta.as_ref().map(|m| m.len());
+    let left_modified_ms = left_meta.as_ref().map(|m| system_time_to_ms(m.modified()));
+    let right_modified_ms = right_meta.as_ref().map(|m| system_time_to_ms(m.modified()));
+
+    let left_path_str = left_meta
+        .as_ref()
+        .map(|_| left_p.to_string_lossy().to_string());
+    let right_path_str = right_meta
+        .as_ref()
+        .map(|_| right_p.to_string_lossy().to_string());
+
+    let status = match (left_size, right_size) {
+        (Some(_), None) => "left_only",
+        (None, Some(_)) => "right_only",
+        (None, None) => "identical",
+        (Some(ls), Some(rs)) => {
+            if ls != rs {
+                "modified"
+            } else if compare_mode == "quick" {
+                let lm = left_modified_ms.unwrap_or(0);
+                let rm = right_modified_ms.unwrap_or(0);
+                if (lm - rm).abs() <= 2000 {
+                    "identical"
+                } else {
+                    "modified"
+                }
+            } else {
+                let cancel = AtomicBool::new(false);
+                if files_bytes_equal(&left_p, &right_p, &cancel).unwrap_or(false) {
+                    "identical"
+                } else {
+                    "modified"
+                }
+            }
+        }
+    };
+
+    let extension = Path::new(rel_path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let name = Path::new(rel_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| rel_path.to_string());
+
+    FolderDiffEntry {
+        rel_path: rel_path.to_string(),
+        name,
+        extension,
+        status: status.to_string(),
+        left_path: left_path_str,
+        right_path: right_path_str,
+        left_size,
+        right_size,
+        left_modified_ms,
+        right_modified_ms,
+    }
+}
+
+#[tauri::command]
+pub async fn recheck_diff_entry(
+    left_dir: String,
+    right_dir: String,
+    rel_path: String,
+    compare_mode: String,
+) -> Result<FolderDiffEntry, String> {
+    tokio::task::spawn_blocking(move || {
+        recheck_diff_entry_sync(
+            Path::new(&left_dir),
+            Path::new(&right_dir),
+            &rel_path,
+            &compare_mode,
+        )
+    })
+    .await
+    .map_err(|e| format!("Lỗi kiểm tra lại tệp diff: {}", e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1042,5 +1267,44 @@ mod tests {
         let (decoded_u8, enc_u8) = decode_text_auto(sample.as_bytes(), None);
         assert_eq!(decoded_u8, sample);
         assert_eq!(enc_u8, "UTF-8");
+    }
+
+    #[test]
+    fn test_save_diff_file_preserves_shift_jis_and_crlf() {
+        let root = make_temp_dir("save_sjis");
+        let file_path = root.join("test.txt");
+        let original = "一行目\r\n二行目\r\n";
+        let (orig_bytes, _, _) = encoding_rs::SHIFT_JIS.encode(original);
+        fs::write(&file_path, &orig_bytes).unwrap();
+
+        let updated = "一行目\n二行目_更新";
+        save_diff_file_content_sync(&file_path, updated, Some("Shift-JIS")).unwrap();
+
+        let saved_bytes = fs::read(&file_path).unwrap();
+        let (decoded, enc) = decode_text_auto(&saved_bytes, None);
+        assert_eq!(enc, "Shift-JIS");
+        assert_eq!(decoded, "一行目\r\n二行目_更新\r\n");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn test_recheck_diff_entry_updates_status() {
+        let root = make_temp_dir("recheck");
+        let left = root.join("left");
+        let right = root.join("right");
+        fs::create_dir_all(&left).unwrap();
+        fs::create_dir_all(&right).unwrap();
+        fs::write(left.join("a.txt"), "hello").unwrap();
+        fs::write(right.join("a.txt"), "world").unwrap();
+
+        let mod_entry = recheck_diff_entry_sync(&left, &right, "a.txt", "content");
+        assert_eq!(mod_entry.status, "modified");
+
+        fs::copy(left.join("a.txt"), right.join("a.txt")).unwrap();
+        let same_entry = recheck_diff_entry_sync(&left, &right, "a.txt", "content");
+        assert_eq!(same_entry.status, "identical");
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

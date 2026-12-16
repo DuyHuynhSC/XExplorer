@@ -20,6 +20,7 @@ import type {
   FileDiffResult,
   FileOpProgress,
   FilePreview,
+  FolderDiffEntry,
   FolderDiffOptions,
   FolderDiffProgress,
   FolderDiffReport,
@@ -232,4 +233,28 @@ export const tauriApi = {
 
   syncDiffFiles: (items: SyncDiffItem[]) =>
     invoke<SyncDiffResult>('sync_diff_files', { items }),
+
+  saveDiffFileContent: (
+    path: string,
+    content: string,
+    encodingHint?: string | null,
+  ) =>
+    invoke<number>('save_diff_file_content', {
+      path,
+      content,
+      encodingHint: encodingHint ?? null,
+    }),
+
+  recheckDiffEntry: (
+    leftDir: string,
+    rightDir: string,
+    relPath: string,
+    compareMode: string,
+  ) =>
+    invoke<FolderDiffEntry>('recheck_diff_entry', {
+      leftDir,
+      rightDir,
+      relPath,
+      compareMode,
+    }),
 };

@@ -21,6 +21,7 @@ import {
   PinOff,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -158,6 +159,7 @@ export const FolderDiffModal: React.FC = () => {
   // Beyond Compare style tabs: 'tree' or rel_path of opened file
   const [openFileTabs, setOpenFileTabs] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<'tree' | string>('tree');
+  const [dirtyTabs, setDirtyTabs] = useState<Set<string>>(new Set());
   const [syncing, setSyncing] = useState(false);
 
   // History popover state
@@ -181,6 +183,7 @@ export const FolderDiffModal: React.FC = () => {
     setExpandedFolders(new Set());
     setOpenFileTabs([]);
     setActiveTab('tree');
+    setDirtyTabs(new Set());
     setStatusFilter('all');
     setSearchText('');
     setHistoryOpen(false);
@@ -275,6 +278,7 @@ export const FolderDiffModal: React.FC = () => {
     setCheckedPaths(new Set());
     setOpenFileTabs([]);
     setActiveTab('tree');
+    setDirtyTabs(new Set());
     try {
       const res = await tauriApi.startFolderDiff(
         params.left.trim(),
@@ -434,6 +438,18 @@ export const FolderDiffModal: React.FC = () => {
   };
 
   const closeFileDiffTab = (relPath: string) => {
+    if (dirtyTabs.has(relPath)) {
+      const ok = window.confirm(
+        `Tệp "${relPath}" đang có thay đổi chưa lưu. Bạn chắc chắn muốn đóng tab và hủy thay đổi?`,
+      );
+      if (!ok) return;
+    }
+    setDirtyTabs((prev) => {
+      if (!prev.has(relPath)) return prev;
+      const next = new Set(prev);
+      next.delete(relPath);
+      return next;
+    });
     setOpenFileTabs((prev) => {
       const idx = prev.indexOf(relPath);
       const next = prev.filter((p) => p !== relPath);
@@ -443,6 +459,60 @@ export const FolderDiffModal: React.FC = () => {
       }
       return next;
     });
+  };
+
+  const handleCloseModal = () => {
+    if (dirtyTabs.size > 0) {
+      const ok = window.confirm(
+        `Có ${dirtyTabs.size} tab tệp đang có thay đổi chưa lưu. Bạn chắc chắn muốn đóng và hủy các thay đổi?`,
+      );
+      if (!ok) return;
+    }
+    closeFolderDiff();
+  };
+
+  const handleDirtyChange = React.useCallback((relPath: string, dirty: boolean) => {
+    setDirtyTabs((prev) => {
+      const has = prev.has(relPath);
+      if (has === dirty) return prev;
+      const next = new Set(prev);
+      if (dirty) next.add(relPath);
+      else next.delete(relPath);
+      return next;
+    });
+  }, []);
+
+  const handleFileSaved = async (relPath: string) => {
+    if (!report || !isTauri()) return;
+    try {
+      const updated = await tauriApi.recheckDiffEntry(
+        report.left_dir,
+        report.right_dir,
+        relPath,
+        compareMode,
+      );
+      setReport((prev) => {
+        if (!prev) return prev;
+        const nextEntries = prev.entries.map((ent) =>
+          ent.rel_path === relPath ? updated : ent,
+        );
+        return {
+          ...prev,
+          entries: nextEntries,
+          summary: {
+            ...prev.summary,
+            total: nextEntries.length,
+            identical: nextEntries.filter((x) => x.status === 'identical').length,
+            modified: nextEntries.filter((x) => x.status === 'modified').length,
+            left_only: nextEntries.filter((x) => x.status === 'left_only').length,
+            right_only: nextEntries.filter((x) => x.status === 'right_only').length,
+          },
+        };
+      });
+      triggerRefresh();
+    } catch {
+      // Ignore recheck failure
+    }
   };
 
   const executeSync = async (
@@ -740,7 +810,7 @@ export const FolderDiffModal: React.FC = () => {
 
             <button
               type="button"
-              onClick={closeFolderDiff}
+              onClick={handleCloseModal}
               className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -1068,7 +1138,9 @@ export const FolderDiffModal: React.FC = () => {
                   ) : (
                     <FileDiff className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span className="truncate">{fileName}</span>
+                  <span className="truncate">
+                    {dirtyTabs.has(relPath) ? `● ${fileName}` : fileName}
+                  </span>
                   <button
                     type="button"
                     onClick={(e) => {
@@ -1264,6 +1336,17 @@ export const FolderDiffModal: React.FC = () => {
                   <span>Phải</span>
                   <ArrowLeft className="w-3 h-3" />
                   <span>Trái ({checkedEntries.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={handleRunCompare}
+                  title="Quét lại toàn bộ 2 thư mục (Reload)"
+                  className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-40 text-[11px] cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${scanning ? 'animate-spin' : ''}`} />
+                  <span>Reload</span>
                 </button>
 
                 <button
@@ -1764,9 +1847,13 @@ export const FolderDiffModal: React.FC = () => {
           <div className="flex-1 min-h-0">
             <FileDiffViewer
               entry={activeFileEntry}
+              leftDir={report?.left_dir || leftDir}
+              rightDir={report?.right_dir || rightDir}
               ignoreWhitespace={ignoreWhitespace}
               onBackToTree={() => setActiveTab('tree')}
               onAskAi={(lp, rp) => openAiDiff(lp, rp)}
+              onFileSaved={handleFileSaved}
+              onDirtyChange={handleDirtyChange}
             />
           </div>
         )}

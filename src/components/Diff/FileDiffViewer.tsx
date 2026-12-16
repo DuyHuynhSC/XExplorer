@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowLeft,
+  ArrowRight,
   ChevronDown,
   ChevronUp,
   Code2,
@@ -10,18 +11,26 @@ import {
   FileCode2,
   FoldVertical,
   Loader2,
+  RefreshCw,
+  RotateCcw,
   Rows2,
+  Save,
   Sparkles,
+  Undo2,
   UnfoldVertical,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
-import type { FileDiffResult, FolderDiffEntry } from '../../types/explorer';
+import { useExplorerStore } from '../../store/useExplorerStore';
+import type { DiffLine, FileDiffResult, FolderDiffEntry } from '../../types/explorer';
 import { highlightSingleLine, resolveHighlightLanguage } from '../../utils/codeHighlight';
 import { computeOverviewMarkers } from '../../utils/diffOverview';
 import {
+  applyHunkMerge,
   buildSideBySideRows,
   collapseEqualRows,
+  computeDiffStatsFromLines,
   computeInlineWordDiff,
+  extractSideTextFromLines,
   type InlineToken,
 } from '../../utils/diffView';
 import { formatBytes, formatDateTime } from '../../utils/format';
@@ -29,9 +38,19 @@ import { DiffOverviewBar } from './DiffOverviewBar';
 
 interface FileDiffViewerProps {
   entry: FolderDiffEntry | null;
+  leftDir: string;
+  rightDir: string;
   ignoreWhitespace: boolean;
   onAskAi: (leftPath: string, rightPath: string) => void;
   onBackToTree?: () => void;
+  onFileSaved?: (relPath: string) => void;
+  onDirtyChange?: (relPath: string, dirty: boolean) => void;
+}
+
+function joinWinPath(dir: string, relPath: string): string {
+  const base = dir.replace(/[\\/]+$/, '');
+  const rel = relPath.replace(/\//g, '\\');
+  return `${base}\\${rel}`;
 }
 
 function renderInlineTokens(tokens: InlineToken[], highlightClass: string) {
@@ -48,10 +67,16 @@ function renderInlineTokens(tokens: InlineToken[], highlightClass: string) {
 
 export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   entry,
+  leftDir,
+  rightDir,
   ignoreWhitespace,
   onAskAi,
   onBackToTree,
+  onFileSaved,
+  onDirtyChange,
 }) => {
+  const pushToast = useExplorerStore((s) => s.pushToast);
+
   const [loading, setLoading] = useState(false);
   const [diffResult, setDiffResult] = useState<FileDiffResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +93,15 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   });
   const [bookmarkedRows, setBookmarkedRows] = useState<Set<number>>(new Set());
 
+  const [workingLines, setWorkingLines] = useState<DiffLine[] | null>(null);
+  const [dirtyLeft, setDirtyLeft] = useState(false);
+  const [dirtyRight, setDirtyRight] = useState(false);
+  const [undoStack, setUndoStack] = useState<
+    Array<{ lines: DiffLine[]; dirtyLeft: boolean; dirtyRight: boolean }>
+  >([]);
+  const [saving, setSaving] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
+
   const langInfo = useMemo(
     () => (entry ? resolveHighlightLanguage(entry.extension) : null),
     [entry?.extension],
@@ -82,7 +116,16 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     setActiveHunk(0);
     setEncoding('auto');
     setBookmarkedRows(new Set());
+    setWorkingLines(null);
+    setDirtyLeft(false);
+    setDirtyRight(false);
+    setUndoStack([]);
   }, [entry?.rel_path]);
+
+  useEffect(() => {
+    if (!entry) return;
+    onDirtyChange?.(entry.rel_path, dirtyLeft || dirtyRight);
+  }, [entry?.rel_path, dirtyLeft, dirtyRight, onDirtyChange]);
 
   useEffect(() => {
     setBookmarkedRows(new Set());
@@ -91,6 +134,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   useEffect(() => {
     if (!entry || !isTauri()) {
       setDiffResult(null);
+      setWorkingLines(null);
       setError(null);
       return;
     }
@@ -109,6 +153,10 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
       .then((res) => {
         if (!cancelled) {
           setDiffResult(res);
+          setWorkingLines(res.lines);
+          setDirtyLeft(false);
+          setDirtyRight(false);
+          setUndoStack([]);
           setActiveHunk(0);
         }
       })
@@ -116,6 +164,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
         if (!cancelled) {
           setError(String(err));
           setDiffResult(null);
+          setWorkingLines(null);
         }
       })
       .finally(() => {
@@ -125,12 +174,42 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [entry, ignoreWhitespace, maxBytesOverride, encoding]);
+  }, [
+    entry?.rel_path,
+    entry?.left_path,
+    entry?.right_path,
+    ignoreWhitespace,
+    maxBytesOverride,
+    encoding,
+    reloadTick,
+  ]);
+
+  const activeLines = useMemo(
+    () => workingLines ?? diffResult?.lines ?? [],
+    [workingLines, diffResult],
+  );
+
+  const activeStats = useMemo(
+    () => computeDiffStatsFromLines(activeLines),
+    [activeLines],
+  );
 
   const sideRows = useMemo(() => {
-    if (!diffResult || diffResult.lines.length === 0) return [];
-    return buildSideBySideRows(diffResult.lines);
-  }, [diffResult]);
+    if (activeLines.length === 0) return [];
+    return buildSideBySideRows(activeLines);
+  }, [activeLines]);
+
+  const firstRowOfHunk = useMemo(() => {
+    const seen = new Set<number>();
+    const map = new Map<number, number>();
+    sideRows.forEach((r, idx) => {
+      if (r.kind === 'change' && r.hunkIndex !== null && !seen.has(r.hunkIndex)) {
+        seen.add(r.hunkIndex);
+        map.set(r.hunkIndex, idx);
+      }
+    });
+    return map;
+  }, [sideRows]);
 
   const displaySideRows = useMemo(() => {
     if (!collapseUnchanged) {
@@ -144,17 +223,16 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   }, [sideRows, collapseUnchanged, expandedGroups]);
 
   const displayUnifiedRows = useMemo(() => {
-    if (!diffResult) return [];
-    const lines = diffResult.lines;
+    if (activeLines.length === 0) return [];
     if (!collapseUnchanged) {
-      return lines.map((row, idx) => ({
+      return activeLines.map((row, idx) => ({
         type: 'row' as const,
         row,
         originalIndex: idx,
       }));
     }
-    return collapseEqualRows(lines, (l) => l.kind === 'equal', 3, expandedGroups);
-  }, [diffResult, collapseUnchanged, expandedGroups]);
+    return collapseEqualRows(activeLines, (l) => l.kind === 'equal', 3, expandedGroups);
+  }, [activeLines, collapseUnchanged, expandedGroups]);
 
   const hunkDisplayIndices = useMemo(() => {
     const indices: number[] = [];
@@ -280,9 +358,165 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     virtualizer.scrollToIndex(hunkDisplayIndices[bounded], { align: 'center' });
   };
 
+  const isDirty = dirtyLeft || dirtyRight;
+  const effectiveStatus =
+    diffResult?.status === 'ok' &&
+    activeStats.added === 0 &&
+    activeStats.removed === 0
+      ? 'identical'
+      : diffResult?.status;
+
+  const handleMergeHunk = (
+    hunkIndex: number,
+    direction: 'left_to_right' | 'right_to_left',
+  ) => {
+    setUndoStack((prev) => [
+      ...prev.slice(-29),
+      { lines: activeLines, dirtyLeft, dirtyRight },
+    ]);
+    const nextLines = applyHunkMerge(activeLines, hunkIndex, direction);
+    setWorkingLines(nextLines);
+    if (direction === 'left_to_right') {
+      setDirtyRight(true);
+    } else {
+      setDirtyLeft(true);
+    }
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setWorkingLines(prev.lines);
+    setDirtyLeft(prev.dirtyLeft);
+    setDirtyRight(prev.dirtyRight);
+  };
+
+  const handleDiscardChanges = () => {
+    if (!diffResult) return;
+    setWorkingLines(diffResult.lines);
+    setDirtyLeft(false);
+    setDirtyRight(false);
+    setUndoStack([]);
+  };
+
+  const handleSave = async () => {
+    if (!entry || !isDirty || saving || !isTauri()) return;
+    setSaving(true);
+    try {
+      const savedSides: string[] = [];
+      if (dirtyLeft) {
+        const targetPath = entry.left_path ?? joinWinPath(leftDir, entry.rel_path);
+        const content = extractSideTextFromLines(activeLines, 'left');
+        await tauriApi.saveDiffFileContent(
+          targetPath,
+          content,
+          diffResult?.left_encoding ?? (encoding !== 'auto' ? encoding : null),
+        );
+        savedSides.push('Trái');
+      }
+      if (dirtyRight) {
+        const targetPath = entry.right_path ?? joinWinPath(rightDir, entry.rel_path);
+        const content = extractSideTextFromLines(activeLines, 'right');
+        await tauriApi.saveDiffFileContent(
+          targetPath,
+          content,
+          diffResult?.right_encoding ?? (encoding !== 'auto' ? encoding : null),
+        );
+        savedSides.push('Phải');
+      }
+      pushToast(
+        'success',
+        `Đã lưu & ghi đè bên ${savedSides.join(' & ')} (${entry.rel_path})`,
+      );
+      setDirtyLeft(false);
+      setDirtyRight(false);
+      setUndoStack([]);
+      setReloadTick((t) => t + 1);
+      onFileSaved?.(entry.rel_path);
+    } catch (err) {
+      pushToast('error', `Lỗi lưu tệp: ${String(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleOverwriteWholeFile = async (
+    direction: 'left_to_right' | 'right_to_left',
+  ) => {
+    if (!entry || saving || !isTauri()) return;
+    const src =
+      direction === 'left_to_right'
+        ? entry.left_path
+        : entry.right_path;
+    const dst =
+      direction === 'left_to_right'
+        ? entry.right_path ?? joinWinPath(rightDir, entry.rel_path)
+        : entry.left_path ?? joinWinPath(leftDir, entry.rel_path);
+    if (!src) return;
+
+    const dirLabel = direction === 'left_to_right' ? 'Trái → Phải' : 'Phải → Trái';
+    const ok = window.confirm(
+      `Bạn chắc chắn muốn ghi đè toàn bộ tệp "${entry.rel_path}" theo chiều ${dirLabel}?`,
+    );
+    if (!ok) return;
+
+    setSaving(true);
+    try {
+      const res = await tauriApi.syncDiffFiles([
+        { rel_path: entry.rel_path, src_path: src, dst_path: dst },
+      ]);
+      if (res.succeeded.length > 0) {
+        pushToast('success', `Đã ghi đè toàn bộ tệp (${dirLabel})`);
+        setDirtyLeft(false);
+        setDirtyRight(false);
+        setUndoStack([]);
+        setReloadTick((t) => t + 1);
+        onFileSaved?.(entry.rel_path);
+      } else if (res.failed.length > 0) {
+        pushToast('error', res.failed[0][1]);
+      }
+    } catch (err) {
+      pushToast('error', String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReload = () => {
+    if (!entry) return;
+    if (isDirty) {
+      const ok = window.confirm(
+        'Tệp đang có thay đổi chưa lưu. Reload sẽ hủy các thay đổi nháp hiện tại. Tiếp tục?',
+      );
+      if (!ok) return;
+    }
+    setReloadTick((t) => t + 1);
+    onFileSaved?.(entry.rel_path);
+  };
+
   useEffect(() => {
-    if (diffResult?.status !== 'ok') return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 's') {
+        if (isDirty) {
+          e.preventDefault();
+          handleSave();
+        }
+        return;
+      }
+      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'z') {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+        return;
+      }
+      if (e.key === 'F5' && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        handleReload();
+        return;
+      }
+      if (diffResult?.status !== 'ok') return;
       if (e.key === 'F7' || (e.altKey && e.key === 'ArrowDown')) {
         e.preventDefault();
         jumpToHunk(activeHunk + (e.shiftKey ? -1 : 1));
@@ -293,7 +527,18 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [diffResult?.status, activeHunk, hunkDisplayIndices]);
+  }, [
+    diffResult?.status,
+    activeHunk,
+    hunkDisplayIndices,
+    isDirty,
+    undoStack.length,
+    saving,
+    activeLines,
+    dirtyLeft,
+    dirtyRight,
+    entry?.rel_path,
+  ]);
 
   if (!entry) {
     return (
@@ -331,13 +576,23 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
           <span className="font-mono-cjk font-medium truncate text-[var(--text-primary)]" title={entry.rel_path}>
             {entry.rel_path}
           </span>
+          {dirtyLeft && (
+            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] text-amber-400 font-medium shrink-0">
+              ● Trái chưa lưu
+            </span>
+          )}
+          {dirtyRight && (
+            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] text-amber-400 font-medium shrink-0">
+              ● Phải chưa lưu
+            </span>
+          )}
           {diffResult && diffResult.status === 'ok' && (
             <div className="flex items-center gap-1.5 shrink-0 font-mono text-[11px]">
               <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
-                +{diffResult.stats.added}
+                +{activeStats.added}
               </span>
               <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">
-                -{diffResult.stats.removed}
+                -{activeStats.removed}
               </span>
             </div>
           )}
@@ -355,7 +610,84 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+          {undoStack.length > 0 && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleUndo}
+              title="Hoàn tác bước merge gần nhất (Ctrl+Z)"
+              className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] cursor-pointer disabled:opacity-40"
+            >
+              <Undo2 className="w-3 h-3" />
+              <span>Hoàn tác</span>
+            </button>
+          )}
+          {isDirty && (
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleDiscardChanges}
+                title="Hủy các thay đổi chưa lưu"
+                className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] text-[11px] cursor-pointer disabled:opacity-40"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Hủy</span>
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSave}
+                title="Lưu & ghi đè tệp ra đĩa rồi tự reload (Ctrl+S)"
+                className="flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--accent-cta)] text-slate-950 font-semibold text-[11px] hover:opacity-90 cursor-pointer disabled:opacity-40"
+              >
+                {saving ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Save className="w-3 h-3" />
+                )}
+                <span>Lưu (Ctrl+S)</span>
+              </button>
+            </>
+          )}
+
+          {entry.left_path && (
+            <button
+              type="button"
+              disabled={saving || loading}
+              onClick={() => handleOverwriteWholeFile('left_to_right')}
+              title="Ghi đè toàn bộ tệp từ Trái sang Phải và reload"
+              className="flex items-center gap-1 px-2 py-1 rounded border border-sky-500/35 bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 text-[11px] font-medium cursor-pointer disabled:opacity-40"
+            >
+              <span>Trái</span>
+              <ArrowRight className="w-3 h-3" />
+              <span>Phải</span>
+            </button>
+          )}
+          {entry.right_path && (
+            <button
+              type="button"
+              disabled={saving || loading}
+              onClick={() => handleOverwriteWholeFile('right_to_left')}
+              title="Ghi đè toàn bộ tệp từ Phải sang Trái và reload"
+              className="flex items-center gap-1 px-2 py-1 rounded border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-[11px] font-medium cursor-pointer disabled:opacity-40"
+            >
+              <ArrowLeft className="w-3 h-3" />
+              <span>Phải → Trái</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={loading || saving}
+            onClick={handleReload}
+            title="Tải lại & so sánh lại tệp này (F5)"
+            className="p-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-40"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+
           {langInfo && (
             <button
               type="button"
@@ -541,13 +873,28 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
           </div>
         )}
 
-        {!loading && !error && diffResult?.status === 'identical' && (
-          <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)]">
-            {diffResult.message || 'Nội dung 2 tệp giống hệt nhau.'}
+        {!loading && !error && effectiveStatus === 'identical' && (
+          <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+            <div>
+              {isDirty
+                ? 'Tất cả khối khác biệt đã được merge khớp nhau — bấm Lưu (Ctrl+S) để ghi đè xuống đĩa.'
+                : diffResult?.message || 'Nội dung 2 tệp giống hệt nhau.'}
+            </div>
+            {isDirty && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSave}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--accent-cta)] text-slate-950 font-semibold text-xs hover:opacity-90 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Lưu & Cập nhật ngay (Ctrl+S)</span>
+              </button>
+            )}
           </div>
         )}
 
-        {!loading && !error && diffResult?.status === 'ok' && (
+        {!loading && !error && effectiveStatus === 'ok' && (
           <div className="h-full flex min-h-0">
             <DiffOverviewBar
               markers={overviewMarkers}
@@ -620,6 +967,11 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                       ? computeInlineWordDiff(r.leftText, r.rightText)
                       : null;
 
+                  const isFirstOfHunk =
+                    r.kind === 'change' &&
+                    r.hunkIndex !== null &&
+                    firstRowOfHunk.get(r.hunkIndex) === item.originalIndex;
+
                   return (
                     <div
                       key={vItem.key}
@@ -631,11 +983,11 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                         height: `${vItem.size}px`,
                         transform: `translateY(${vItem.start}px)`,
                       }}
-                      className="grid grid-cols-2 border-b border-[var(--border-subtle)]/30"
+                      className="flex border-b border-[var(--border-subtle)]/30"
                     >
                       {/* Left */}
                       <div
-                        className={`flex min-w-0 border-r border-[var(--border-subtle)] ${
+                        className={`flex-1 flex min-w-0 ${
                           r.leftType === 'removed'
                             ? 'bg-rose-500/12'
                             : r.leftType === 'empty'
@@ -681,9 +1033,33 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                         </pre>
                       </div>
 
+                      {/* Center Hunk Merge Gutter */}
+                      <div className="w-10 shrink-0 flex items-center justify-center gap-0.5 border-x border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 select-none">
+                        {isFirstOfHunk && r.hunkIndex !== null && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleMergeHunk(r.hunkIndex!, 'left_to_right')}
+                              title="Chép khối này từ Trái → Phải"
+                              className="p-0.5 rounded hover:bg-sky-500/20 text-sky-400 cursor-pointer"
+                            >
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMergeHunk(r.hunkIndex!, 'right_to_left')}
+                              title="Chép khối này từ Phải → Trái"
+                              className="p-0.5 rounded hover:bg-emerald-500/20 text-emerald-400 cursor-pointer"
+                            >
+                              <ArrowLeft className="w-3 h-3" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+
                       {/* Right */}
                       <div
-                        className={`flex min-w-0 ${
+                        className={`flex-1 flex min-w-0 ${
                           r.rightType === 'added'
                             ? 'bg-emerald-500/12'
                             : r.rightType === 'empty'

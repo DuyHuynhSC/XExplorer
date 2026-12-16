@@ -168,6 +168,8 @@ pub fn run() {
             folder_diff::cancel_folder_diff,
             folder_diff::compute_file_diff,
             folder_diff::sync_diff_files,
+            folder_diff::save_diff_file_content,
+            folder_diff::recheck_diff_entry,
             hide_to_tray,
             persistence::load_app_data,
             persistence::save_app_data,
