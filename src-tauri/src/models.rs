@@ -42,6 +42,26 @@ pub struct FilePreview {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExcelSheetPreview {
+    pub name: String,
+    pub rows: Vec<Vec<String>>,
+    pub total_rows: usize,
+    pub total_cols: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfficePreview {
+    pub kind: String, // "excel" | "word" | "too_large" | "error"
+    pub total_bytes: u64,
+    pub sheets: Vec<ExcelSheetPreview>,
+    pub markdown: Option<String>,
+    pub ai_text: Option<String>,
+    pub truncated: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FolderStats {
     pub files: usize,
     pub folders: usize,

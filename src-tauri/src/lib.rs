@@ -3,6 +3,7 @@ mod context_menu;
 mod disk_analyzer;
 mod fs_ops;
 mod models;
+mod office_preview;
 mod persistence;
 mod search;
 mod shell;
@@ -129,6 +130,7 @@ pub fn run() {
             fs_ops::delete_to_trash,
             fs_ops::delete_permanent,
             fs_ops::read_file_preview,
+            office_preview::read_office_preview,
             fs_ops::get_folder_stats,
             fs_ops::calculate_folder_sizes,
             fs_ops::cancel_folder_sizes,

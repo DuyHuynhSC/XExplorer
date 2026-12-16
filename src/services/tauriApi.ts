@@ -21,6 +21,7 @@ import type {
   FilePreview,
   FolderSizeUpdate,
   FolderStats,
+  OfficePreview,
   QuickAccessItem,
   SearchBatchPayload,
 } from '../types/explorer';
@@ -62,6 +63,9 @@ export const tauriApi = {
 
   readFilePreview: (path: string, maxBytes?: number) =>
     invoke<FilePreview>('read_file_preview', { path, maxBytes }),
+
+  readOfficePreview: (path: string) =>
+    invoke<OfficePreview>('read_office_preview', { path }),
 
   getFolderStats: (path: string) => invoke<FolderStats>('get_folder_stats', { path }),
 

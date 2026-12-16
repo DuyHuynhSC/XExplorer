@@ -694,7 +694,11 @@ export const useExplorerStore = create<ExplorerStore>()(
 
     setPreviewWidth: (width) => {
       set((s) => {
-        s.previewWidth = Math.max(240, Math.min(640, width));
+        const maxW =
+          typeof window !== 'undefined'
+            ? Math.max(640, Math.floor(window.innerWidth * 0.8))
+            : 1400;
+        s.previewWidth = Math.max(240, Math.min(maxW, Math.round(width)));
       });
       scheduleSaveSession(get());
     },

@@ -35,6 +35,24 @@ export interface FilePreview {
   line_count: number;
 }
 
+export interface ExcelSheetPreview {
+  name: string;
+  rows: string[][];
+  total_rows: number;
+  total_cols: number;
+  truncated: boolean;
+}
+
+export interface OfficePreview {
+  kind: 'excel' | 'word' | 'too_large' | 'error';
+  total_bytes: number;
+  sheets: ExcelSheetPreview[];
+  markdown: string | null;
+  ai_text: string | null;
+  truncated: boolean;
+  error: string | null;
+}
+
 export interface FolderStats {
   files: number;
   folders: number;

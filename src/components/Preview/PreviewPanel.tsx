@@ -15,9 +15,12 @@ import {
 } from 'lucide-react';
 import { isTauri, tauriApi, toAssetUrl } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
-import type { AiMessage, FilePreview, FolderStats } from '../../types/explorer';
+import type { AiMessage, FilePreview, FolderStats, OfficePreview } from '../../types/explorer';
 import { formatBytes, getBaseName, getFileCategory, getParentPath } from '../../utils/format';
 import { findPane, genId } from '../../utils/layoutTree';
+import { parseDelimitedText } from '../../utils/tableParser';
+import { DataTablePreview } from './DataTablePreview';
+import { JsonTreePreview } from './JsonTreePreview';
 import { MarkdownPreview } from './MarkdownPreview';
 
 export const PreviewPanel: React.FC = () => {
@@ -40,8 +43,12 @@ export const PreviewPanel: React.FC = () => {
       : null;
 
   const [preview, setPreview] = useState<FilePreview | null>(null);
+  const [officePreview, setOfficePreview] = useState<OfficePreview | null>(null);
+  const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [folderStats, setFolderStats] = useState<FolderStats | null>(null);
   const [mdRaw, setMdRaw] = useState(false);
+  const [csvMode, setCsvMode] = useState<'table' | 'raw'>('table');
+  const [jsonMode, setJsonMode] = useState<'tree' | 'pretty' | 'raw'>('tree');
   const [loading, setLoading] = useState(false);
   const [panelTab, setPanelTab] = useState<'view' | 'ai'>('view');
   const [chatHistory, setChatHistory] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
@@ -65,17 +72,28 @@ export const PreviewPanel: React.FC = () => {
 
   const isPdf = ext === 'pdf';
   const isMarkdown = ext === 'md' || ext === 'markdown';
+  const isCsv = ext === 'csv' || ext === 'tsv';
+  const isJson = ext === 'json';
+  const isExcel = ['xlsx', 'xls', 'xlsm', 'xlsb', 'ods'].includes(ext);
+  const isWord = ext === 'docx';
+  const isOffice = isExcel || isWord;
   const isImage = category === 'image';
   const isTextLike =
     category === 'code' ||
     isMarkdown ||
-    ['txt', 'log', 'csv', 'ini', 'cfg', 'env', 'gitignore', 'lock'].includes(ext);
+    isCsv ||
+    ['txt', 'log', 'ini', 'cfg', 'env', 'gitignore', 'lock'].includes(ext);
 
   useEffect(() => {
     setPreview(null);
+    setOfficePreview(null);
+    setActiveSheetIdx(0);
     setFolderStats(null);
     setChatHistory([]);
     setPanelTab('view');
+    setMdRaw(false);
+    setCsvMode('table');
+    setJsonMode('tree');
     if (activeAiReqRef.current && isTauri()) {
       tauriApi.aiCancelStream(activeAiReqRef.current).catch(() => {});
       setAiStreaming(false);
@@ -98,7 +116,10 @@ export const PreviewPanel: React.FC = () => {
           // Not a folder, continue as file
         }
 
-        if (isTextLike) {
+        if (isOffice) {
+          const officeData = await tauriApi.readOfficePreview(targetPath);
+          if (!cancelled) setOfficePreview(officeData);
+        } else if (isTextLike) {
           const data = await tauriApi.readFilePreview(targetPath);
           if (!cancelled) setPreview(data);
         }
@@ -113,7 +134,7 @@ export const PreviewPanel: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [targetPath, isTextLike]);
+  }, [targetPath, isTextLike, isOffice]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -140,8 +161,14 @@ export const PreviewPanel: React.FC = () => {
     };
   }, [pushToast]);
 
+  const aiSourceContent = useMemo(() => {
+    if (preview?.kind === 'text' && preview.content) return preview.content;
+    if (officePreview?.ai_text) return officePreview.ai_text;
+    return null;
+  }, [preview, officePreview]);
+
   const askAi = async (question: string) => {
-    if (!isTauri() || !preview?.content || !targetPath) return;
+    if (!isTauri() || !aiSourceContent || !targetPath) return;
     if (!aiConfig.model.trim()) {
       openAiSettings();
       return;
@@ -149,7 +176,7 @@ export const PreviewPanel: React.FC = () => {
     const q = question.trim();
     if (!q) return;
 
-    const snippet = preview.content.slice(0, aiConfig.max_chars);
+    const snippet = aiSourceContent.slice(0, aiConfig.max_chars);
     const sysMsg: AiMessage = {
       role: 'system',
       content: `Bạn là trợ lý AI phân tích tệp tin trong XExplorer. Hãy trả lời ngắn gọn, chính xác bằng tiếng Việt (Markdown) dựa trên nội dung tệp "${getBaseName(targetPath)}":\n\n\`\`\`\n${snippet}\n\`\`\``,
@@ -181,17 +208,38 @@ export const PreviewPanel: React.FC = () => {
     }
   };
 
+  const parsedCsv = useMemo(() => {
+    if (!isCsv || !preview?.content) return null;
+    return parseDelimitedText(preview.content, ext === 'tsv' ? '\t' : ',');
+  }, [isCsv, preview?.content, ext]);
+
+  const parsedJson = useMemo<
+    { ok: true; value: unknown; pretty: string } | { ok: false; error: string } | null
+  >(() => {
+    if (!isJson || !preview?.content) return null;
+    try {
+      const value = JSON.parse(preview.content);
+      return { ok: true, value, pretty: JSON.stringify(value, null, 2) };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }, [isJson, preview?.content]);
+
   const highlightedHtml = useMemo(() => {
-    if (!preview?.content || isMarkdown) return '';
+    const src =
+      isJson && jsonMode === 'pretty' && parsedJson?.ok
+        ? parsedJson.pretty
+        : preview?.content;
+    if (!src || isMarkdown) return '';
     try {
       if (ext && hljs.getLanguage(ext)) {
-        return hljs.highlight(preview.content, { language: ext }).value;
+        return hljs.highlight(src, { language: ext }).value;
       }
-      return hljs.highlightAuto(preview.content).value;
+      return hljs.highlightAuto(src).value;
     } catch {
       return '';
     }
-  }, [preview?.content, ext, isMarkdown]);
+  }, [preview?.content, ext, isMarkdown, isJson, jsonMode, parsedJson]);
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -219,6 +267,7 @@ export const PreviewPanel: React.FC = () => {
       className="shrink-0 border-l flex relative"
       style={{
         width: previewWidth,
+        maxWidth: '80vw',
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
       }}
@@ -239,7 +288,7 @@ export const PreviewPanel: React.FC = () => {
             {targetPath ? getBaseName(targetPath) : 'Xem trước (Preview)'}
           </span>
           <div className="flex items-center gap-1">
-            {preview?.kind === 'text' && preview.content && (
+            {aiSourceContent && (
               <div className="flex items-center bg-[var(--bg-muted)] p-0.5 rounded border border-[var(--border-subtle)] mr-1">
                 <button
                   type="button"
@@ -274,6 +323,50 @@ export const PreviewPanel: React.FC = () => {
               >
                 {mdRaw ? 'Rendered' : 'Raw'}
               </button>
+            )}
+            {panelTab === 'view' && isCsv && preview?.content && (
+              <div className="flex items-center bg-[var(--bg-muted)] p-0.5 rounded border border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  onClick={() => setCsvMode('table')}
+                  className={`px-1.5 py-0.5 rounded text-[0.6875rem] cursor-pointer ${
+                    csvMode === 'table'
+                      ? 'bg-[var(--bg-app)] text-[var(--text-primary)] font-medium'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Bảng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCsvMode('raw')}
+                  className={`px-1.5 py-0.5 rounded text-[0.6875rem] cursor-pointer ${
+                    csvMode === 'raw'
+                      ? 'bg-[var(--bg-app)] text-[var(--text-primary)] font-medium'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Raw
+                </button>
+              </div>
+            )}
+            {panelTab === 'view' && isJson && preview?.content && (
+              <div className="flex items-center bg-[var(--bg-muted)] p-0.5 rounded border border-[var(--border-subtle)]">
+                {(['tree', 'pretty', 'raw'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setJsonMode(mode)}
+                    className={`px-1.5 py-0.5 rounded text-[0.6875rem] capitalize cursor-pointer ${
+                      jsonMode === mode
+                        ? 'bg-[var(--bg-app)] text-[var(--text-primary)] font-medium'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {mode === 'tree' ? 'Tree' : mode === 'pretty' ? 'Pretty' : 'Raw'}
+                  </button>
+                ))}
+              </div>
             )}
             <button
               type="button"
@@ -322,7 +415,7 @@ export const PreviewPanel: React.FC = () => {
               title={getBaseName(targetPath)}
               className="w-full h-full min-h-[400px] rounded border border-[var(--border-subtle)] bg-white"
             />
-          ) : panelTab === 'ai' && preview?.kind === 'text' && preview.content !== null ? (
+          ) : panelTab === 'ai' && aiSourceContent ? (
             <div className="h-full flex flex-col gap-2">
               <div className="flex flex-wrap gap-1 shrink-0">
                 <button
@@ -431,6 +524,92 @@ export const PreviewPanel: React.FC = () => {
                 )}
               </form>
             </div>
+          ) : isOffice && officePreview ? (
+            officePreview.kind === 'too_large' ? (
+              <div className="space-y-3 text-xs">
+                <div className="flex flex-col items-center py-6 bg-[var(--bg-app)] rounded-lg border border-[var(--border-subtle)] text-center px-3">
+                  <FileIcon className="w-10 h-10 text-amber-400 mb-2" />
+                  <div className="font-medium break-all">{getBaseName(targetPath)}</div>
+                  <div className="text-[0.6875rem] text-amber-400 mt-1">
+                    Tệp Office vượt quá giới hạn xem trước 20 MB ({formatBytes(officePreview.total_bytes)})
+                  </div>
+                </div>
+              </div>
+            ) : officePreview.kind === 'error' ? (
+              <div className="p-3 rounded-lg border border-[var(--destructive)]/40 bg-[var(--destructive-soft)] text-xs text-[var(--destructive)]">
+                {officePreview.error || 'Không thể đọc nội dung tệp Office.'}
+              </div>
+            ) : officePreview.kind === 'excel' ? (
+              <div className="space-y-2.5">
+                {officePreview.sheets.length > 1 && (
+                  <div className="flex items-center gap-1 overflow-x-auto pb-1">
+                    {officePreview.sheets.map((sh, idx) => (
+                      <button
+                        key={sh.name}
+                        type="button"
+                        onClick={() => setActiveSheetIdx(idx)}
+                        className={`px-2 py-1 rounded text-[0.6875rem] whitespace-nowrap cursor-pointer border ${
+                          idx === activeSheetIdx
+                            ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                            : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {sh.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {(() => {
+                  const sheet =
+                    officePreview.sheets[activeSheetIdx] || officePreview.sheets[0];
+                  if (!sheet) return null;
+                  return (
+                    <DataTablePreview
+                      mode="excel"
+                      rows={sheet.rows}
+                      totalRows={sheet.total_rows}
+                      totalCols={sheet.total_cols}
+                      truncated={sheet.truncated}
+                    />
+                  );
+                })()}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {officePreview.truncated && (
+                  <div className="px-2 py-1 rounded text-[0.6875rem] bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                    Nội dung AI được tóm lược 24.000 ký tự đầu (Tổng {formatBytes(officePreview.total_bytes)})
+                  </div>
+                )}
+                <MarkdownPreview
+                  content={officePreview.markdown || '*Tệp Word trống.*'}
+                  filePath={targetPath}
+                />
+              </div>
+            )
+          ) : isCsv && csvMode === 'table' && parsedCsv ? (
+            <div className="space-y-2">
+              {preview?.truncated && (
+                <div className="px-2 py-1 rounded text-[0.6875rem] bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                  Đang đọc 512 KB đầu tiên (Tổng {formatBytes(preview.total_bytes)})
+                </div>
+              )}
+              <DataTablePreview
+                mode="csv"
+                rows={parsedCsv.rows}
+                totalRows={parsedCsv.totalRows}
+                truncated={parsedCsv.truncated}
+              />
+            </div>
+          ) : isJson && jsonMode === 'tree' && parsedJson?.ok ? (
+            <div className="space-y-2">
+              {preview?.truncated && (
+                <div className="px-2 py-1 rounded text-[0.6875rem] bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                  Tệp JSON lớn hơn 512 KB nên không thể parse toàn bộ ({formatBytes(preview.total_bytes)})
+                </div>
+              )}
+              <JsonTreePreview data={parsedJson.value} />
+            </div>
           ) : isMarkdown && preview?.content && !mdRaw ? (
             <MarkdownPreview content={preview.content} filePath={targetPath} />
           ) : preview?.kind === 'text' && preview.content !== null ? (
@@ -440,6 +619,11 @@ export const PreviewPanel: React.FC = () => {
                   Hiển thị 512 KB đầu tiên (Tổng {formatBytes(preview.total_bytes)})
                 </div>
               )}
+              {isJson && jsonMode !== 'raw' && parsedJson && !parsedJson.ok && (
+                <div className="px-2 py-1 rounded text-[0.6875rem] bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                  JSON không hợp lệ ({parsedJson.error}) — đang hiển thị dạng Raw.
+                </div>
+              )}
               <pre className="p-2.5 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)] overflow-x-auto text-[0.6875rem] font-mono-tabular leading-relaxed">
                 {highlightedHtml ? (
                   <code
@@ -447,7 +631,11 @@ export const PreviewPanel: React.FC = () => {
                     dangerouslySetInnerHTML={{ __html: highlightedHtml }}
                   />
                 ) : (
-                  <code>{preview.content}</code>
+                  <code>
+                    {isJson && jsonMode === 'pretty' && parsedJson?.ok
+                      ? parsedJson.pretty
+                      : preview.content}
+                  </code>
                 )}
               </pre>
             </div>
