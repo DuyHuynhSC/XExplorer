@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Bookmark,
   Download,
   FileText,
   HardDrive,
@@ -16,6 +15,8 @@ import { useExplorerStore } from '../../store/useExplorerStore';
 import type { DriveInfo, QuickAccessItem } from '../../types/explorer';
 import { formatBytes } from '../../utils/format';
 import { findPane } from '../../utils/layoutTree';
+import { DEFAULT_WORKSPACE_COLOR, getWorkspaceCounts } from '../../utils/workspaceMeta';
+import { WorkspaceIcon } from '../Common/WorkspaceIcon';
 
 function renderQuickIcon(icon: string) {
   switch (icon) {
@@ -186,21 +187,35 @@ export const Sidebar: React.FC = () => {
             Workspaces
           </div>
           <div className="space-y-0.5">
-            {workspaces.map((ws) => (
-              <button
-                key={ws.id}
-                type="button"
-                onClick={() => loadWorkspace(ws.id)}
-                className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs cursor-pointer transition-colors duration-150 ${
-                  ws.id === activeWorkspaceId
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                <Bookmark className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{ws.name}</span>
-              </button>
-            ))}
+            {workspaces.map((ws) => {
+              const isActive = ws.id === activeWorkspaceId;
+              const counts = getWorkspaceCounts(ws.layoutTree);
+              const color = ws.color || DEFAULT_WORKSPACE_COLOR;
+              return (
+                <button
+                  key={ws.id}
+                  type="button"
+                  onClick={() => loadWorkspace(ws.id)}
+                  className={`w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded text-xs cursor-pointer transition-colors duration-150 ${
+                    isActive
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <WorkspaceIcon
+                      icon={ws.icon}
+                      color={color}
+                      className="w-3.5 h-3.5 shrink-0"
+                    />
+                    <span className="truncate">{ws.name}</span>
+                  </div>
+                  <span className="text-[0.625rem] font-mono-tabular text-[var(--text-muted)] shrink-0">
+                    {counts.panes}P·{counts.tabs}T
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

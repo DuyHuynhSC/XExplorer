@@ -16,6 +16,7 @@ import type {
   TabState,
   ToastItem,
   WorkspaceConfig,
+  WorkspaceIconId,
 } from '../types/explorer';
 import { getBaseName, getParentPath } from '../utils/format';
 import {
@@ -31,6 +32,12 @@ import {
   updatePane,
   updateSplitRatio,
 } from '../utils/layoutTree';
+import {
+  cloneLayoutTree,
+  DEFAULT_WORKSPACE_COLOR,
+  DEFAULT_WORKSPACE_ICON,
+  normalizeWorkspace,
+} from '../utils/workspaceMeta';
 
 export const DEFAULT_PRESETS: FilterPreset[] = [
   {
@@ -94,6 +101,7 @@ const COLUMN_BOUNDS: Record<keyof ColumnWidths, [number, number]> = {
 interface PersistedSession {
   layoutTree: LayoutNode;
   activePaneId: string;
+  activeWorkspaceId?: string | null;
   previewVisible: boolean;
   previewWidth: number;
   sidebarVisible: boolean;
@@ -176,8 +184,19 @@ interface ExplorerStore {
   addFilterPreset: (name: string, color: string, criteria: FilterCriteria) => void;
   deleteFilterPreset: (id: string) => void;
 
-  saveWorkspace: (name: string) => void;
+  saveWorkspace: (
+    name: string,
+    options?: { color?: string; icon?: WorkspaceIconId },
+  ) => void;
   loadWorkspace: (id: string) => void;
+  updateWorkspaceMeta: (
+    id: string,
+    patch: { name?: string; color?: string; icon?: WorkspaceIconId },
+  ) => void;
+  duplicateWorkspace: (id: string) => void;
+  reorderWorkspace: (id: string, direction: 'up' | 'down') => void;
+  saveWorkspaceSnapshot: (id: string) => void;
+  restoreWorkspaceSnapshot: (id: string) => void;
   deleteWorkspace: (id: string) => void;
 
   triggerRefresh: (dirPath?: string) => void;
@@ -206,19 +225,38 @@ function scheduleSaveSession(state: ExplorerStore) {
   if (!isTauri() || !state.initialized) return;
   if (saveSessionTimer) clearTimeout(saveSessionTimer);
   saveSessionTimer = setTimeout(() => {
+    const current = useExplorerStore.getState();
     const payload: PersistedSession = {
-      layoutTree: state.layoutTree,
-      activePaneId: state.activePaneId,
-      previewVisible: state.previewVisible,
-      previewWidth: state.previewWidth,
-      sidebarVisible: state.sidebarVisible,
-      theme: state.theme,
-      fontScale: state.fontScale,
-      columnWidths: state.columnWidths,
-      showHiddenFiles: state.showHiddenFiles,
-      showGridLines: state.showGridLines,
+      layoutTree: current.layoutTree,
+      activePaneId: current.activePaneId,
+      activeWorkspaceId: current.activeWorkspaceId,
+      previewVisible: current.previewVisible,
+      previewWidth: current.previewWidth,
+      sidebarVisible: current.sidebarVisible,
+      theme: current.theme,
+      fontScale: current.fontScale,
+      columnWidths: current.columnWidths,
+      showHiddenFiles: current.showHiddenFiles,
+      showGridLines: current.showGridLines,
     };
     tauriApi.saveAppData('session', JSON.stringify(payload)).catch(() => {});
+
+    if (current.activeWorkspaceId) {
+      const hasActive = current.workspaces.some((w) => w.id === current.activeWorkspaceId);
+      if (hasActive) {
+        useExplorerStore.setState((s) => {
+          const target = s.workspaces.find((w) => w.id === s.activeWorkspaceId);
+          if (target) {
+            target.layoutTree = cloneLayoutTree(s.layoutTree);
+            target.activePaneId = s.activePaneId;
+            target.updatedAt = Date.now();
+          }
+        });
+        tauriApi
+          .saveAppData('workspaces', JSON.stringify(useExplorerStore.getState().workspaces))
+          .catch(() => {});
+      }
+    }
   }, 500);
 }
 
@@ -276,6 +314,7 @@ export const useExplorerStore = create<ExplorerStore>()(
           ]);
 
           set((s) => {
+            let restoredActiveWsId: string | null = null;
             if (sessionRaw) {
               try {
                 const parsed = JSON.parse(sessionRaw) as PersistedSession;
@@ -284,6 +323,9 @@ export const useExplorerStore = create<ExplorerStore>()(
                   const panes = getAllPanes(parsed.layoutTree);
                   s.activePaneId =
                     panes.find((p) => p.id === parsed.activePaneId)?.id || panes[0]?.id || s.activePaneId;
+                }
+                if (typeof parsed.activeWorkspaceId === 'string') {
+                  restoredActiveWsId = parsed.activeWorkspaceId;
                 }
                 if (typeof parsed.previewVisible === 'boolean') s.previewVisible = parsed.previewVisible;
                 if (typeof parsed.previewWidth === 'number') s.previewWidth = parsed.previewWidth;
@@ -307,10 +349,16 @@ export const useExplorerStore = create<ExplorerStore>()(
             }
             if (wsRaw) {
               try {
-                s.workspaces = JSON.parse(wsRaw) as WorkspaceConfig[];
+                const rawList = JSON.parse(wsRaw) as WorkspaceConfig[];
+                if (Array.isArray(rawList)) {
+                  s.workspaces = rawList.map(normalizeWorkspace);
+                }
               } catch {
                 // Ignore
               }
+            }
+            if (restoredActiveWsId && s.workspaces.some((w) => w.id === restoredActiveWsId)) {
+              s.activeWorkspaceId = restoredActiveWsId;
             }
             if (presetsRaw) {
               try {
@@ -789,16 +837,33 @@ export const useExplorerStore = create<ExplorerStore>()(
       }
     },
 
-    saveWorkspace: (name) => {
+    saveWorkspace: (name, options) => {
       const trimmed = name.trim();
       if (!trimmed) return;
+      const now = Date.now();
       set((s) => {
+        if (s.activeWorkspaceId) {
+          const prev = s.workspaces.find((w) => w.id === s.activeWorkspaceId);
+          if (prev) {
+            prev.layoutTree = cloneLayoutTree(s.layoutTree);
+            prev.activePaneId = s.activePaneId;
+            prev.updatedAt = now;
+          }
+        }
+        const clonedTree = cloneLayoutTree(s.layoutTree);
         const ws: WorkspaceConfig = {
           id: genId('ws'),
           name: trimmed,
-          layoutTree: JSON.parse(JSON.stringify(s.layoutTree)) as LayoutNode,
+          color: options?.color || DEFAULT_WORKSPACE_COLOR,
+          icon: options?.icon || DEFAULT_WORKSPACE_ICON,
+          layoutTree: clonedTree,
           activePaneId: s.activePaneId,
-          updatedAt: Date.now(),
+          snapshot: {
+            layoutTree: cloneLayoutTree(clonedTree),
+            activePaneId: s.activePaneId,
+            savedAt: now,
+          },
+          updatedAt: now,
         };
         s.workspaces.push(ws);
         s.activeWorkspaceId = ws.id;
@@ -806,19 +871,158 @@ export const useExplorerStore = create<ExplorerStore>()(
       if (isTauri()) {
         tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
       }
+      scheduleSaveSession(get());
       get().pushToast('success', `Đã lưu Workspace "${trimmed}"`);
     },
 
     loadWorkspace: (id) => {
-      const ws = get().workspaces.find((w) => w.id === id);
-      if (!ws) return;
+      const targetExists = get().workspaces.some((w) => w.id === id);
+      if (!targetExists) return;
+      const now = Date.now();
       set((s) => {
-        s.layoutTree = JSON.parse(JSON.stringify(ws.layoutTree)) as LayoutNode;
+        if (s.activeWorkspaceId && s.activeWorkspaceId !== id) {
+          const prev = s.workspaces.find((w) => w.id === s.activeWorkspaceId);
+          if (prev) {
+            prev.layoutTree = cloneLayoutTree(s.layoutTree);
+            prev.activePaneId = s.activePaneId;
+            prev.updatedAt = now;
+          }
+        }
+        const ws = s.workspaces.find((w) => w.id === id);
+        if (!ws) return;
+        s.layoutTree = cloneLayoutTree(ws.layoutTree);
         s.activePaneId = ws.activePaneId;
         s.activeWorkspaceId = ws.id;
       });
+      if (isTauri()) {
+        tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
+      }
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
+    },
+
+    updateWorkspaceMeta: (id, patch) => {
+      set((s) => {
+        const ws = s.workspaces.find((w) => w.id === id);
+        if (!ws) return;
+        if (typeof patch.name === 'string') {
+          const trimmed = patch.name.trim();
+          if (trimmed) ws.name = trimmed;
+        }
+        if (patch.color) ws.color = patch.color;
+        if (patch.icon) ws.icon = patch.icon;
+        ws.updatedAt = Date.now();
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
+      }
+    },
+
+    duplicateWorkspace: (id) => {
+      const src = get().workspaces.find((w) => w.id === id);
+      if (!src) return;
+      const copyName = `${src.name} (Copy)`;
+      set((s) => {
+        const idx = s.workspaces.findIndex((w) => w.id === id);
+        if (idx === -1) return;
+        const orig = s.workspaces[idx];
+        const now = Date.now();
+        const isLive = s.activeWorkspaceId === orig.id;
+        const treeToClone = isLive ? s.layoutTree : orig.layoutTree;
+        const paneIdToUse = isLive ? s.activePaneId : orig.activePaneId;
+        const cloned: WorkspaceConfig = {
+          id: genId('ws'),
+          name: copyName,
+          color: orig.color || DEFAULT_WORKSPACE_COLOR,
+          icon: orig.icon || DEFAULT_WORKSPACE_ICON,
+          layoutTree: cloneLayoutTree(treeToClone),
+          activePaneId: paneIdToUse,
+          snapshot: orig.snapshot
+            ? {
+                layoutTree: cloneLayoutTree(orig.snapshot.layoutTree),
+                activePaneId: orig.snapshot.activePaneId,
+                savedAt: now,
+              }
+            : {
+                layoutTree: cloneLayoutTree(treeToClone),
+                activePaneId: paneIdToUse,
+                savedAt: now,
+              },
+          updatedAt: now,
+        };
+        s.workspaces.splice(idx + 1, 0, cloned);
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
+      }
+      get().pushToast('success', `Đã nhân bản "${copyName}"`);
+    },
+
+    reorderWorkspace: (id, direction) => {
+      set((s) => {
+        const idx = s.workspaces.findIndex((w) => w.id === id);
+        if (idx === -1) return;
+        const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= s.workspaces.length) return;
+        const tmp = s.workspaces[idx];
+        s.workspaces[idx] = s.workspaces[targetIdx];
+        s.workspaces[targetIdx] = tmp;
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
+      }
+    },
+
+    saveWorkspaceSnapshot: (id) => {
+      let wsName = '';
+      set((s) => {
+        const ws = s.workspaces.find((w) => w.id === id);
+        if (!ws) return;
+        const now = Date.now();
+        if (s.activeWorkspaceId === id) {
+          ws.layoutTree = cloneLayoutTree(s.layoutTree);
+          ws.activePaneId = s.activePaneId;
+        }
+        ws.snapshot = {
+          layoutTree: cloneLayoutTree(ws.layoutTree),
+          activePaneId: ws.activePaneId,
+          savedAt: now,
+        };
+        ws.updatedAt = now;
+        wsName = ws.name;
+      });
+      if (!wsName) return;
+      if (isTauri()) {
+        tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
+      }
+      get().pushToast('success', `Đã lưu Snapshot cho "${wsName}"`);
+    },
+
+    restoreWorkspaceSnapshot: (id) => {
+      let restoredName = '';
+      let isActive = false;
+      set((s) => {
+        const ws = s.workspaces.find((w) => w.id === id);
+        if (!ws || !ws.snapshot) return;
+        ws.layoutTree = cloneLayoutTree(ws.snapshot.layoutTree);
+        ws.activePaneId = ws.snapshot.activePaneId;
+        ws.updatedAt = Date.now();
+        restoredName = ws.name;
+        if (s.activeWorkspaceId === id) {
+          s.layoutTree = cloneLayoutTree(ws.snapshot.layoutTree);
+          s.activePaneId = ws.snapshot.activePaneId;
+          isActive = true;
+        }
+      });
+      if (!restoredName) return;
+      if (isTauri()) {
+        tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
+      }
+      if (isActive) {
+        syncWatchersFromTree(get().layoutTree);
+        scheduleSaveSession(get());
+      }
+      get().pushToast('info', `Đã đặt lại "${restoredName}" về Snapshot gốc`);
     },
 
     deleteWorkspace: (id) => {
@@ -829,6 +1033,7 @@ export const useExplorerStore = create<ExplorerStore>()(
       if (isTauri()) {
         tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
       }
+      scheduleSaveSession(get());
     },
 
     triggerRefresh: (dirPath) => {

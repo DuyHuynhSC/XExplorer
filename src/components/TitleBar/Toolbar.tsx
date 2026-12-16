@@ -1,8 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   Bookmark,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
   Columns2,
+  Copy,
   DownloadCloud,
   Eye,
   EyeOff,
@@ -14,17 +19,28 @@ import {
   Moon,
   PanelLeft,
   PanelRight,
+  Pencil,
   PieChart,
   Plus,
+  RotateCcw,
   Rows2,
   Sparkles,
   Square,
   Sun,
   Trash2,
+  X,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
-import type { LayoutPreset } from '../../types/explorer';
+import type { LayoutPreset, WorkspaceIconId } from '../../types/explorer';
+import {
+  DEFAULT_WORKSPACE_COLOR,
+  DEFAULT_WORKSPACE_ICON,
+  getWorkspaceCounts,
+  WORKSPACE_COLORS,
+  WORKSPACE_ICONS,
+} from '../../utils/workspaceMeta';
+import { WorkspaceIcon } from '../Common/WorkspaceIcon';
 
 const PRESET_OPTIONS: Array<{
   id: LayoutPreset;
@@ -61,17 +77,66 @@ export const Toolbar: React.FC = () => {
     activeWorkspaceId,
     saveWorkspace,
     loadWorkspace,
+    updateWorkspaceMeta,
+    duplicateWorkspace,
+    reorderWorkspace,
+    saveWorkspaceSnapshot,
+    restoreWorkspaceSnapshot,
     deleteWorkspace,
   } = useExplorerStore();
 
   const [wsOpen, setWsOpen] = useState(false);
   const [wsName, setWsName] = useState('');
+  const [wsColor, setWsColor] = useState<string>(DEFAULT_WORKSPACE_COLOR);
+  const [wsIcon, setWsIcon] = useState<WorkspaceIconId>(DEFAULT_WORKSPACE_ICON);
+  const [editingWsId, setEditingWsId] = useState<string | null>(null);
+  const [editWsName, setEditWsName] = useState('');
+  const [editWsColor, setEditWsColor] = useState<string>(DEFAULT_WORKSPACE_COLOR);
+  const [editWsIcon, setEditWsIcon] = useState<WorkspaceIconId>(DEFAULT_WORKSPACE_ICON);
+  const wsPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!wsOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (wsPopoverRef.current && !wsPopoverRef.current.contains(e.target as Node)) {
+        setWsOpen(false);
+        setEditingWsId(null);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [wsOpen]);
+
+  const activeWs = workspaces.find((w) => w.id === activeWorkspaceId) || null;
 
   const handleSaveWs = (e: React.FormEvent) => {
     e.preventDefault();
     if (!wsName.trim()) return;
-    saveWorkspace(wsName);
+    saveWorkspace(wsName, { color: wsColor, icon: wsIcon });
     setWsName('');
+  };
+
+  const startEditWs = (
+    id: string,
+    name: string,
+    color?: string,
+    icon?: WorkspaceIconId,
+  ) => {
+    setEditingWsId(id);
+    setEditWsName(name);
+    setEditWsColor(color || DEFAULT_WORKSPACE_COLOR);
+    setEditWsIcon(icon || DEFAULT_WORKSPACE_ICON);
+  };
+
+  const commitEditWs = (id: string) => {
+    if (editWsName.trim()) {
+      updateWorkspaceMeta(id, {
+        name: editWsName,
+        color: editWsColor,
+        icon: editWsIcon,
+      });
+    }
+    setEditingWsId(null);
   };
 
   return (
@@ -120,78 +185,285 @@ export const Toolbar: React.FC = () => {
 
       {/* Right: Workspaces, Preview & Theme */}
       <div className="flex items-center gap-1.5 relative">
-        <div className="relative">
+        <div className="relative" ref={wsPopoverRef}>
           <button
             type="button"
             onClick={() => setWsOpen((v) => !v)}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
           >
-            <Bookmark className="w-3.5 h-3.5 text-[var(--accent)]" />
-            <span>
-              {workspaces.find((w) => w.id === activeWorkspaceId)?.name || 'Workspaces'}
-            </span>
+            {activeWs ? (
+              <WorkspaceIcon
+                icon={activeWs.icon}
+                color={activeWs.color || DEFAULT_WORKSPACE_COLOR}
+                className="w-3.5 h-3.5 shrink-0"
+              />
+            ) : (
+              <Bookmark className="w-3.5 h-3.5 text-[var(--accent)]" />
+            )}
+            <span className="max-w-28 truncate">{activeWs?.name || 'Workspaces'}</span>
+            {activeWs && (
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: activeWs.color || DEFAULT_WORKSPACE_COLOR }}
+              />
+            )}
           </button>
 
           {wsOpen && (
             <div
-              className="absolute right-0 top-full mt-1 w-64 rounded-lg border shadow-xl z-50 p-2"
+              className="absolute right-0 top-full mt-1 w-96 rounded-lg border shadow-2xl z-50 p-2.5 space-y-2.5"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-strong)',
               }}
             >
-              <form onSubmit={handleSaveWs} className="flex gap-1 mb-2">
-                <input
-                  type="text"
-                  value={wsName}
-                  onChange={(e) => setWsName(e.target.value)}
-                  placeholder="Tên workspace mới..."
-                  className="flex-1 min-w-0 px-2 py-1 text-xs rounded bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                />
-                <button
-                  type="submit"
-                  title="Lưu Workspace hiện tại"
-                  className="px-2 py-1 rounded bg-[var(--accent)] text-slate-950 font-medium text-xs hover:opacity-90 cursor-pointer flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+              <div className="flex items-center justify-between text-[0.6875rem] text-[var(--text-secondary)]">
+                <span className="font-semibold uppercase tracking-wider">
+                  Workspaces ({workspaces.length})
+                </span>
+                <span className="text-[0.625rem] text-[var(--text-muted)]">
+                  Tự động đồng bộ tab & panel
+                </span>
+              </div>
+
+              <form onSubmit={handleSaveWs} className="space-y-1.5 pb-2 border-b border-[var(--border-subtle)]">
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    value={wsName}
+                    onChange={(e) => setWsName(e.target.value)}
+                    placeholder="Tạo workspace mới từ bố cục hiện tại..."
+                    className="flex-1 min-w-0 px-2 py-1 text-xs rounded bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                  <button
+                    type="submit"
+                    title="Lưu Workspace mới"
+                    className="px-2.5 py-1 rounded bg-[var(--accent)] text-slate-950 font-semibold text-xs hover:opacity-90 cursor-pointer flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Lưu</span>
+                  </button>
+                </div>
+
+                {/* Color & Icon quick pickers */}
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <div className="flex items-center gap-1">
+                    {WORKSPACE_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setWsColor(c)}
+                        title={c}
+                        className={`w-3.5 h-3.5 rounded-full cursor-pointer transition-transform ${
+                          wsColor === c ? 'ring-2 ring-white scale-110' : 'opacity-75 hover:opacity-100'
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-0.5">
+                    {WORKSPACE_ICONS.map((ic) => (
+                      <button
+                        key={ic}
+                        type="button"
+                        onClick={() => setWsIcon(ic)}
+                        className={`p-1 rounded cursor-pointer ${
+                          wsIcon === ic
+                            ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <WorkspaceIcon
+                          icon={ic}
+                          color={wsIcon === ic ? wsColor : undefined}
+                          className="w-3 h-3"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </form>
 
-              <div className="max-h-48 overflow-y-auto space-y-0.5">
+              <div className="max-h-72 overflow-y-auto space-y-1">
                 {workspaces.length === 0 ? (
-                  <div className="text-xs text-[var(--text-muted)] py-2 text-center">
+                  <div className="text-xs text-[var(--text-muted)] py-3 text-center">
                     Chưa có workspace nào
                   </div>
                 ) : (
-                  workspaces.map((ws) => (
-                    <div
-                      key={ws.id}
-                      className={`flex items-center justify-between px-2 py-1.5 rounded text-xs cursor-pointer transition-colors ${
-                        ws.id === activeWorkspaceId
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          loadWorkspace(ws.id);
-                          setWsOpen(false);
-                        }}
-                        className="flex-1 text-left truncate cursor-pointer"
+                  workspaces.map((ws, idx) => {
+                    const isActive = ws.id === activeWorkspaceId;
+                    const isEditing = editingWsId === ws.id;
+                    const counts = getWorkspaceCounts(ws.layoutTree);
+                    const wsColorVal = ws.color || DEFAULT_WORKSPACE_COLOR;
+
+                    return (
+                      <div
+                        key={ws.id}
+                        className={`rounded-md border transition-colors ${
+                          isActive
+                            ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40'
+                            : 'bg-[var(--bg-app)]/60 border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-hover)]'
+                        }`}
                       >
-                        {ws.name}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteWorkspace(ws.id)}
-                        title="Xóa workspace"
-                        className="p-0.5 rounded hover:text-[var(--destructive)] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))
+                        {isEditing ? (
+                          <div className="p-2 space-y-1.5">
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={editWsName}
+                                onChange={(e) => setEditWsName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') commitEditWs(ws.id);
+                                  if (e.key === 'Escape') setEditingWsId(null);
+                                }}
+                                autoFocus
+                                className="flex-1 min-w-0 px-2 py-0.5 text-xs rounded bg-[var(--bg-app)] border border-[var(--accent)] text-[var(--text-primary)] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => commitEditWs(ws.id)}
+                                title="Lưu thay đổi"
+                                className="p-1 rounded bg-[var(--accent)] text-slate-950 cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingWsId(null)}
+                                title="Hủy"
+                                className="p-1 rounded bg-[var(--bg-muted)] text-[var(--text-secondary)] cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1">
+                                {WORKSPACE_COLORS.map((c) => (
+                                  <button
+                                    key={c}
+                                    type="button"
+                                    onClick={() => setEditWsColor(c)}
+                                    className={`w-3 h-3 rounded-full cursor-pointer ${
+                                      editWsColor === c ? 'ring-2 ring-white scale-110' : 'opacity-70'
+                                    }`}
+                                    style={{ backgroundColor: c }}
+                                  />
+                                ))}
+                              </div>
+                              <div className="flex items-center gap-0.5">
+                                {WORKSPACE_ICONS.map((ic) => (
+                                  <button
+                                    key={ic}
+                                    type="button"
+                                    onClick={() => setEditWsIcon(ic)}
+                                    className={`p-0.5 rounded cursor-pointer ${
+                                      editWsIcon === ic
+                                        ? 'bg-[var(--bg-active)]'
+                                        : 'text-[var(--text-muted)]'
+                                    }`}
+                                  >
+                                    <WorkspaceIcon
+                                      icon={ic}
+                                      color={editWsIcon === ic ? editWsColor : undefined}
+                                      className="w-3 h-3"
+                                    />
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-1.5 px-2 py-1.5 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                loadWorkspace(ws.id);
+                                setWsOpen(false);
+                              }}
+                              className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+                            >
+                              <WorkspaceIcon
+                                icon={ws.icon}
+                                color={wsColorVal}
+                                className="w-3.5 h-3.5 shrink-0"
+                              />
+                              <span
+                                className={`truncate font-medium ${
+                                  isActive ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'
+                                }`}
+                              >
+                                {ws.name}
+                              </span>
+                              <span className="text-[0.625rem] font-mono-tabular text-[var(--text-muted)] shrink-0">
+                                {counts.panes}P·{counts.tabs}T
+                              </span>
+                            </button>
+
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => startEditWs(ws.id, ws.name, ws.color, ws.icon)}
+                                title="Đổi tên / Màu / Icon"
+                                className="p-1 rounded hover:bg-[var(--bg-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveWorkspaceSnapshot(ws.id)}
+                                title="Lưu Snapshot mốc hiện tại"
+                                className="p-1 rounded hover:bg-[var(--bg-active)] text-[var(--text-secondary)] hover:text-[var(--accent-cta)] cursor-pointer"
+                              >
+                                <Camera className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => restoreWorkspaceSnapshot(ws.id)}
+                                title="Đặt lại về Snapshot gốc"
+                                className="p-1 rounded hover:bg-[var(--bg-active)] text-[var(--text-secondary)] hover:text-amber-400 cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => duplicateWorkspace(ws.id)}
+                                title="Nhân bản Workspace"
+                                className="p-1 rounded hover:bg-[var(--bg-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => reorderWorkspace(ws.id, 'up')}
+                                title="Di chuyển lên"
+                                className="p-0.5 rounded hover:bg-[var(--bg-active)] text-[var(--text-secondary)] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                              >
+                                <ChevronUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === workspaces.length - 1}
+                                onClick={() => reorderWorkspace(ws.id, 'down')}
+                                title="Di chuyển xuống"
+                                className="p-0.5 rounded hover:bg-[var(--bg-active)] text-[var(--text-secondary)] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                              >
+                                <ChevronDown className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteWorkspace(ws.id)}
+                                title="Xóa workspace"
+                                className="p-1 rounded hover:text-[var(--destructive)] text-[var(--text-secondary)] cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </div>

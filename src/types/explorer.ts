@@ -137,11 +137,30 @@ export type LayoutNode = PaneNode | SplitNode;
 
 export type LayoutPreset = 'single' | 'dual-v' | 'dual-h' | 'triple' | 'quad';
 
+export interface WorkspaceSnapshot {
+  layoutTree: LayoutNode;
+  activePaneId: string;
+  savedAt: number;
+}
+
+export type WorkspaceIconId =
+  | 'bookmark'
+  | 'briefcase'
+  | 'code'
+  | 'folder'
+  | 'globe'
+  | 'layers'
+  | 'terminal'
+  | 'sparkles';
+
 export interface WorkspaceConfig {
   id: string;
   name: string;
+  color?: string;
+  icon?: WorkspaceIconId;
   layoutTree: LayoutNode;
   activePaneId: string;
+  snapshot?: WorkspaceSnapshot;
   updatedAt: number;
 }
 
