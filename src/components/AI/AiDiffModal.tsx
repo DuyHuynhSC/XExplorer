@@ -8,6 +8,7 @@ import { MarkdownPreview } from '../Preview/MarkdownPreview';
 export const AiDiffModal: React.FC = () => {
   const {
     aiDiffOpen,
+    aiDiffPresetPaths,
     closeAiDiff,
     layoutTree,
     aiConfig,
@@ -23,6 +24,12 @@ export const AiDiffModal: React.FC = () => {
 
   useEffect(() => {
     if (!aiDiffOpen) return;
+    if (aiDiffPresetPaths) {
+      setPathA(aiDiffPresetPaths.pathA);
+      setPathB(aiDiffPresetPaths.pathB);
+      setResult('');
+      return;
+    }
     const panes = getAllPanes(layoutTree);
     const p1Tab = panes[0]?.tabs.find((t) => t.id === panes[0].activeTabId);
     const p2Tab = panes[1]?.tabs.find((t) => t.id === panes[1].activeTabId);
@@ -32,7 +39,7 @@ export const AiDiffModal: React.FC = () => {
     setPathA(selA);
     setPathB(selB);
     setResult('');
-  }, [aiDiffOpen, layoutTree]);
+  }, [aiDiffOpen, aiDiffPresetPaths, layoutTree]);
 
   useEffect(() => {
     if (!aiDiffOpen || !isTauri()) return;

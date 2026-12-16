@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use sysinfo::Disks;
 use tauri::{AppHandle, Emitter, State};
 use walkdir::WalkDir;
 
@@ -152,30 +151,419 @@ pub fn list_directory(
     Ok(entries)
 }
 
-#[tauri::command]
-pub fn get_drives() -> Vec<DriveInfo> {
-    let disks = Disks::new_with_refreshed_list();
-    let mut result = Vec::new();
-    for d in disks.list() {
-        let mount = d.mount_point().to_string_lossy().to_string();
-        let raw_name = d.name().to_string_lossy().to_string();
-        let display_name = if raw_name.trim().is_empty() {
-            format!("Local Disk ({})", mount.trim_end_matches('\\'))
+fn format_network_drive_name(unc_path: &str, drive_short: &str, volume_label: &str) -> String {
+    if !unc_path.is_empty() {
+        let trimmed = unc_path.trim_start_matches('\\');
+        let parts: Vec<&str> = trimmed.split('\\').filter(|s| !s.is_empty()).collect();
+        if parts.len() >= 2 {
+            format!("{} (\\\\{}) ({})", parts[1], parts[0], drive_short)
         } else {
-            format!("{} ({})", raw_name, mount.trim_end_matches('\\'))
+            format!("{} ({})", unc_path, drive_short)
+        }
+    } else if !volume_label.is_empty() {
+        format!("{} ({})", volume_label, drive_short)
+    } else {
+        format!("Network Drive ({})", drive_short)
+    }
+}
+
+#[cfg(windows)]
+fn read_hkcu_network_drives() -> Vec<(char, String)> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_READ, REG_VALUE_TYPE,
+    };
+
+    let mut drives = Vec::new();
+    let subkey: Vec<u16> = OsStr::new("Network").encode_wide().chain(Some(0)).collect();
+    let mut net_key = HKEY::default();
+    let open_res = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_READ,
+            &mut net_key,
+        )
+    };
+    if open_res.is_err() {
+        return drives;
+    }
+
+    let mut index = 0u32;
+    loop {
+        let mut name_buf = [0u16; 64];
+        let mut name_len = name_buf.len() as u32;
+        let enum_res = unsafe {
+            RegEnumKeyExW(
+                net_key,
+                index,
+                PWSTR(name_buf.as_mut_ptr()),
+                &mut name_len,
+                None,
+                PWSTR::null(),
+                None,
+                None,
+            )
+        };
+        if enum_res.is_err() {
+            break;
+        }
+        index += 1;
+
+        let sub_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        let mut chars = sub_name.chars();
+        let Some(letter) = chars.next() else {
+            continue;
+        };
+        if chars.next().is_some() || !letter.is_ascii_alphabetic() {
+            continue;
+        }
+
+        let sub_w: Vec<u16> = OsStr::new(&sub_name).encode_wide().chain(Some(0)).collect();
+        let mut drive_key = HKEY::default();
+        if unsafe { RegOpenKeyExW(net_key, PCWSTR(sub_w.as_ptr()), 0, KEY_READ, &mut drive_key) }
+            .is_err()
+        {
+            continue;
+        }
+
+        let val_name: Vec<u16> = OsStr::new("RemotePath").encode_wide().chain(Some(0)).collect();
+        let mut val_type = REG_VALUE_TYPE::default();
+        let mut data_buf = [0u16; 512];
+        let mut data_bytes = (data_buf.len() * 2) as u32;
+        let q_res = unsafe {
+            RegQueryValueExW(
+                drive_key,
+                PCWSTR(val_name.as_ptr()),
+                None,
+                Some(&mut val_type),
+                Some(data_buf.as_mut_ptr() as *mut u8),
+                Some(&mut data_bytes),
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(drive_key);
+        }
+
+        if q_res.is_ok() && data_bytes >= 2 {
+            let u16_len = (data_bytes as usize / 2).min(data_buf.len());
+            let end = data_buf[..u16_len]
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(u16_len);
+            let remote = String::from_utf16_lossy(&data_buf[..end]).trim().to_string();
+            if !remote.is_empty() {
+                drives.push((letter.to_ascii_uppercase(), remote));
+            }
+        }
+    }
+
+    unsafe {
+        let _ = RegCloseKey(net_key);
+    }
+    drives
+}
+
+#[cfg(windows)]
+fn read_network_shortcuts(existing_mounts: &std::collections::HashSet<String>) -> Vec<DriveInfo> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{Interface, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED, STGM_READ,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    let Some(app_data) = std::env::var_os("APPDATA") else {
+        return Vec::new();
+    };
+    let shortcuts_dir = PathBuf::from(app_data)
+        .join("Microsoft")
+        .join("Windows")
+        .join("Network Shortcuts");
+    let Ok(entries) = fs::read_dir(&shortcuts_dir) else {
+        return Vec::new();
+    };
+
+    let mut shortcut_items: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let target_lnk = path.join("target.lnk");
+        if target_lnk.is_file() {
+            if let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) {
+                shortcut_items.push((name, target_lnk));
+            }
+        }
+    }
+
+    if shortcut_items.is_empty() {
+        return Vec::new();
+    }
+
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let mut results = Vec::new();
+
+    for (name, lnk_path) in shortcut_items {
+        let Ok(link) =
+            (unsafe { CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) })
+        else {
+            continue;
+        };
+        let Ok(pf) = link.cast::<IPersistFile>() else {
+            continue;
+        };
+        let lnk_w: Vec<u16> = OsStr::new(&lnk_path).encode_wide().chain(Some(0)).collect();
+        if unsafe { pf.Load(PCWSTR(lnk_w.as_ptr()), STGM_READ) }.is_err() {
+            continue;
+        }
+        let mut target_buf = [0u16; 1024];
+        if unsafe { link.GetPath(&mut target_buf, std::ptr::null_mut(), 0) }.is_err() {
+            continue;
+        }
+        let len = target_buf
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(target_buf.len());
+        let target = String::from_utf16_lossy(&target_buf[..len])
+            .trim()
+            .trim_end_matches('\\')
+            .to_string();
+        if !target.starts_with("\\\\") {
+            continue;
+        }
+        let norm = target.to_lowercase();
+        if existing_mounts.contains(&norm) {
+            continue;
+        }
+
+        results.push(DriveInfo {
+            name,
+            mount_point: target,
+            total_bytes: 0,
+            available_bytes: 0,
+            file_system: "Network Location".to_string(),
+            kind: "Network".to_string(),
+        });
+    }
+
+    if hr.is_ok() {
+        unsafe { CoUninitialize() };
+    }
+
+    results
+}
+
+#[cfg(windows)]
+fn get_drives_windows() -> Vec<DriveInfo> {
+    use std::collections::HashSet;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    use windows::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+    };
+
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_FIXED: u32 = 3;
+    const DRIVE_REMOTE: u32 = 4;
+    const DRIVE_CDROM: u32 = 5;
+    const DRIVE_RAMDISK: u32 = 6;
+    const ERROR_CONNECTION_UNAVAIL: u32 = 1201;
+
+    let hkcu_drives = read_hkcu_network_drives();
+    let mask = unsafe { GetLogicalDrives() };
+    let mut result = Vec::new();
+    let mut seen_letters: HashSet<char> = HashSet::new();
+    let mut existing_mounts: HashSet<String> = HashSet::new();
+
+    for i in 0..26u32 {
+        if (mask & (1 << i)) == 0 {
+            continue;
+        }
+        let letter = (b'A' + i as u8) as char;
+        seen_letters.insert(letter.to_ascii_uppercase());
+        let mount = format!("{}:\\", letter);
+        let drive_short = format!("{}:", letter);
+        let root_w: Vec<u16> = OsStr::new(&mount).encode_wide().chain(Some(0)).collect();
+
+        let dtype = unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) };
+        let kind = match dtype {
+            DRIVE_FIXED => "Fixed",
+            DRIVE_REMOVABLE => "Removable",
+            DRIVE_REMOTE => "Network",
+            DRIVE_CDROM => "CD-ROM",
+            DRIVE_RAMDISK => "RAM",
+            _ => continue,
+        };
+
+        let mut avail_bytes = 0u64;
+        let mut total_bytes = 0u64;
+        unsafe {
+            let _ = GetDiskFreeSpaceExW(
+                PCWSTR(root_w.as_ptr()),
+                None,
+                Some(&mut total_bytes),
+                Some(&mut avail_bytes),
+            );
+        }
+
+        let mut vol_buf = [0u16; 260];
+        let mut fs_buf = [0u16; 64];
+        let vol_ok = unsafe {
+            GetVolumeInformationW(
+                PCWSTR(root_w.as_ptr()),
+                Some(&mut vol_buf),
+                None,
+                None,
+                None,
+                Some(&mut fs_buf),
+            )
+            .is_ok()
+        };
+
+        let volume_label = if vol_ok {
+            let len = vol_buf.iter().position(|&c| c == 0).unwrap_or(0);
+            String::from_utf16_lossy(&vol_buf[..len]).trim().to_string()
+        } else {
+            String::new()
+        };
+
+        let file_system = if vol_ok {
+            let len = fs_buf.iter().position(|&c| c == 0).unwrap_or(0);
+            String::from_utf16_lossy(&fs_buf[..len]).trim().to_string()
+        } else {
+            String::new()
+        };
+
+        let mut unc_path = if dtype == DRIVE_REMOTE {
+            let short_w: Vec<u16> = OsStr::new(&drive_short).encode_wide().chain(Some(0)).collect();
+            let mut unc_buf = [0u16; 512];
+            let mut unc_len = unc_buf.len() as u32;
+            let ret = unsafe {
+                WNetGetConnectionW(
+                    PCWSTR(short_w.as_ptr()),
+                    PWSTR(unc_buf.as_mut_ptr()),
+                    &mut unc_len,
+                )
+            };
+            if ret.0 == 0 || ret.0 == ERROR_CONNECTION_UNAVAIL {
+                let len = unc_buf.iter().position(|&c| c == 0).unwrap_or(0);
+                String::from_utf16_lossy(&unc_buf[..len]).trim().to_string()
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        if dtype == DRIVE_REMOTE && unc_path.is_empty() {
+            if let Some((_, remote)) = hkcu_drives
+                .iter()
+                .find(|(l, _)| *l == letter.to_ascii_uppercase())
+            {
+                unc_path = remote.clone();
+            }
+        }
+
+        if !unc_path.is_empty() {
+            existing_mounts.insert(unc_path.trim_end_matches('\\').to_lowercase());
+        }
+        existing_mounts.insert(mount.trim_end_matches('\\').to_lowercase());
+
+        let display_name = if dtype == DRIVE_REMOTE {
+            format_network_drive_name(&unc_path, &drive_short, &volume_label)
+        } else if !volume_label.is_empty() {
+            format!("{} ({})", volume_label, drive_short)
+        } else if dtype == DRIVE_CDROM {
+            format!("CD/DVD Drive ({})", drive_short)
+        } else {
+            format!("Local Disk ({})", drive_short)
         };
 
         result.push(DriveInfo {
             name: display_name,
             mount_point: mount,
-            total_bytes: d.total_space(),
-            available_bytes: d.available_space(),
-            file_system: d.file_system().to_string_lossy().to_string(),
-            kind: format!("{:?}", d.kind()),
+            total_bytes,
+            available_bytes: avail_bytes,
+            file_system,
+            kind: kind.to_string(),
         });
     }
-    result.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
+
+    for (letter, remote_path) in hkcu_drives {
+        if seen_letters.contains(&letter) {
+            continue;
+        }
+        seen_letters.insert(letter);
+        let mount = format!("{}:\\", letter);
+        let drive_short = format!("{}:", letter);
+        let mount_point = if Path::new(&mount).exists() {
+            mount.clone()
+        } else {
+            remote_path.clone()
+        };
+        existing_mounts.insert(remote_path.trim_end_matches('\\').to_lowercase());
+        existing_mounts.insert(mount_point.trim_end_matches('\\').to_lowercase());
+
+        result.push(DriveInfo {
+            name: format_network_drive_name(&remote_path, &drive_short, ""),
+            mount_point,
+            total_bytes: 0,
+            available_bytes: 0,
+            file_system: "Network".to_string(),
+            kind: "Network".to_string(),
+        });
+    }
+
+    let shortcuts = read_network_shortcuts(&existing_mounts);
+    result.extend(shortcuts);
+
     result
+}
+
+#[tauri::command]
+pub async fn get_drives() -> Vec<DriveInfo> {
+    #[cfg(windows)]
+    {
+        return tokio::task::spawn_blocking(get_drives_windows)
+            .await
+            .unwrap_or_default();
+    }
+    #[cfg(not(windows))]
+    {
+        use sysinfo::Disks;
+        let disks = Disks::new_with_refreshed_list();
+        let mut result = Vec::new();
+        for d in disks.list() {
+            let mount = d.mount_point().to_string_lossy().to_string();
+            let raw_name = d.name().to_string_lossy().to_string();
+            let display_name = if raw_name.trim().is_empty() {
+                format!("Local Disk ({})", mount.trim_end_matches('\\'))
+            } else {
+                format!("{} ({})", raw_name, mount.trim_end_matches('\\'))
+            };
+
+            result.push(DriveInfo {
+                name: display_name,
+                mount_point: mount,
+                total_bytes: d.total_space(),
+                available_bytes: d.available_space(),
+                file_system: d.file_system().to_string_lossy().to_string(),
+                kind: format!("{:?}", d.kind()),
+            });
+        }
+        result.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
+        result
+    }
 }
 
 #[tauri::command]
@@ -316,9 +704,45 @@ pub fn copy_items(
     Ok(created)
 }
 
+fn normalize_path_cmp(p: &Path) -> String {
+    let mut s = p.to_string_lossy().replace('/', "\\");
+    while s.ends_with('\\') && s.len() > 3 {
+        s.pop();
+    }
+    if s.len() == 2 && s.ends_with(':') {
+        s.push('\\');
+    }
+    s.to_lowercase()
+}
+
 #[tauri::command]
-pub fn move_items(
-    app: AppHandle,
+pub fn check_name_conflicts(sources: Vec<String>, dest_dir: String) -> Result<Vec<String>, String> {
+    let dest = Path::new(&dest_dir);
+    if !dest.is_dir() {
+        return Err(format!("Thư mục đích không hợp lệ: {}", dest_dir));
+    }
+    let dest_norm = normalize_path_cmp(dest);
+    let mut conflicts = Vec::new();
+
+    for src_str in sources {
+        let src = Path::new(&src_str);
+        if let Some(parent) = src.parent() {
+            if normalize_path_cmp(parent) == dest_norm {
+                continue;
+            }
+        }
+        if let Some(name) = src.file_name() {
+            if dest.join(name).exists() {
+                conflicts.push(name.to_string_lossy().to_string());
+            }
+        }
+    }
+
+    Ok(conflicts)
+}
+
+fn move_items_sync(
+    app: Option<&AppHandle>,
     sources: Vec<String>,
     dest_dir: String,
     overwrite: bool,
@@ -328,6 +752,7 @@ pub fn move_items(
         return Err(format!("Thư mục đích không hợp lệ: {}", dest_dir));
     }
 
+    let dest_norm = normalize_path_cmp(dest);
     let total = sources.len();
     let op_id = format!("move-{}", chrono::Utc::now().timestamp_millis());
     let mut moved = Vec::new();
@@ -342,17 +767,31 @@ pub fn move_items(
             .map(|n| n.to_string_lossy().to_string())
             .ok_or_else(|| "Tên file không hợp lệ".to_string())?;
 
-        let _ = app.emit(
-            "file-op-progress",
-            FileOpProgress {
-                op_id: op_id.clone(),
-                kind: "move".to_string(),
-                current_item: name.clone(),
-                completed: idx,
-                total,
-                done: false,
-            },
-        );
+        // Nếu thả vào chính thư mục cha hiện tại -> bỏ qua (không tự đổi tên)
+        if let Some(parent) = src.parent() {
+            if normalize_path_cmp(parent) == dest_norm {
+                continue;
+            }
+        }
+
+        let src_norm = normalize_path_cmp(src);
+        if src.is_dir() && (dest_norm == src_norm || dest_norm.starts_with(&format!("{}\\", src_norm.trim_end_matches('\\')))) {
+            return Err(format!("Không thể di chuyển thư mục vào chính nó: {}", name));
+        }
+
+        if let Some(app_handle) = app {
+            let _ = app_handle.emit(
+                "file-op-progress",
+                FileOpProgress {
+                    op_id: op_id.clone(),
+                    kind: "move".to_string(),
+                    current_item: name.clone(),
+                    completed: idx,
+                    total,
+                    done: false,
+                },
+            );
+        }
 
         let target = if overwrite {
             dest.join(&name)
@@ -360,11 +799,12 @@ pub fn move_items(
             unique_dest_path(dest, &name)
         };
 
-        if src == target {
-            continue;
-        }
-        if src.is_dir() && target.starts_with(src) {
-            return Err(format!("Không thể di chuyển thư mục vào chính nó: {}", name));
+        if overwrite && target.exists() {
+            if target.is_dir() {
+                fs::remove_dir_all(&target).map_err(|e| format!("Lỗi ghi đè thư mục {}: {}", name, e))?;
+            } else {
+                fs::remove_file(&target).map_err(|e| format!("Lỗi ghi đè tệp {}: {}", name, e))?;
+            }
         }
 
         if fs::rename(src, &target).is_err() {
@@ -379,19 +819,33 @@ pub fn move_items(
         moved.push(target.to_string_lossy().to_string());
     }
 
-    let _ = app.emit(
-        "file-op-progress",
-        FileOpProgress {
-            op_id,
-            kind: "move".to_string(),
-            current_item: String::new(),
-            completed: total,
-            total,
-            done: true,
-        },
-    );
+    if let Some(app_handle) = app {
+        let _ = app_handle.emit(
+            "file-op-progress",
+            FileOpProgress {
+                op_id,
+                kind: "move".to_string(),
+                current_item: String::new(),
+                completed: total,
+                total,
+                done: true,
+            },
+        );
+    }
 
     Ok(moved)
+}
+
+#[tauri::command]
+pub async fn move_items(
+    app: AppHandle,
+    sources: Vec<String>,
+    dest_dir: String,
+    overwrite: bool,
+) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || move_items_sync(Some(&app), sources, dest_dir, overwrite))
+        .await
+        .map_err(|e| format!("Lỗi di chuyển tệp: {}", e))?
 }
 
 #[tauri::command]
@@ -476,8 +930,7 @@ pub fn read_file_preview(path: String, max_bytes: Option<usize>) -> Result<FileP
     let n = file.read(&mut buf).map_err(|e| format!("Lỗi đọc tệp: {}", e))?;
     buf.truncate(n);
 
-    let check_len = n.min(8192);
-    if buf[..check_len].contains(&0) {
+    if crate::folder_diff::is_likely_binary(&buf) {
         return Ok(FilePreview {
             kind: "binary".to_string(),
             content: None,
@@ -487,7 +940,7 @@ pub fn read_file_preview(path: String, max_bytes: Option<usize>) -> Result<FileP
         });
     }
 
-    let text = String::from_utf8_lossy(&buf).to_string();
+    let (text, _) = crate::folder_diff::decode_text_auto(&buf, None);
     let line_count = text.lines().count();
 
     Ok(FilePreview {
@@ -654,6 +1107,85 @@ mod tests {
 
         cancel.store(true, Ordering::Relaxed);
         assert!(compute_folder_size_cancellable(&root, &cancel).is_none());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_get_drives_includes_c_drive() {
+        let drives = get_drives_windows();
+        assert!(drives.iter().any(|d| d.mount_point.eq_ignore_ascii_case("C:\\")));
+    }
+
+    #[test]
+    fn test_format_network_drive_name() {
+        assert_eq!(
+            format_network_drive_name("\\\\192.168.1.10\\Shared", "Z:", ""),
+            "Shared (\\\\192.168.1.10) (Z:)"
+        );
+        assert_eq!(
+            format_network_drive_name("", "Y:", "NAS_Data"),
+            "NAS_Data (Y:)"
+        );
+        assert_eq!(
+            format_network_drive_name("", "X:", ""),
+            "Network Drive (X:)"
+        );
+    }
+
+    #[test]
+    fn test_move_items_same_dir_noop_and_self_drop_guard() {
+        let root = make_temp_dir("move_guard");
+        let dir_a = root.join("dir_a");
+        let dir_b = root.join("dir_b");
+        let sub_a = dir_a.join("nested");
+        fs::create_dir_all(&sub_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        let file_a = dir_a.join("sample.txt");
+        fs::write(&file_a, "v1").unwrap();
+
+        // Thả vào chính thư mục cha -> no-op
+        let noop = move_items_sync(
+            None,
+            vec![file_a.to_string_lossy().to_string()],
+            dir_a.to_string_lossy().to_string(),
+            false,
+        )
+        .unwrap();
+        assert!(noop.is_empty());
+        assert!(file_a.exists());
+
+        // Kéo thư mục vào thư mục con của chính nó -> Err
+        let err = move_items_sync(
+            None,
+            vec![dir_a.to_string_lossy().to_string()],
+            sub_a.to_string_lossy().to_string(),
+            false,
+        );
+        assert!(err.is_err());
+
+        // Phát hiện trùng tên và ghi đè thành công
+        let file_b = dir_b.join("sample.txt");
+        fs::write(&file_b, "old").unwrap();
+        let conflicts = check_name_conflicts(
+            vec![file_a.to_string_lossy().to_string()],
+            dir_b.to_string_lossy().to_string(),
+        )
+        .unwrap();
+        assert_eq!(conflicts, vec!["sample.txt"]);
+
+        let moved = move_items_sync(
+            None,
+            vec![file_a.to_string_lossy().to_string()],
+            dir_b.to_string_lossy().to_string(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(moved.len(), 1);
+        assert!(!file_a.exists());
+        assert_eq!(fs::read_to_string(&file_b).unwrap(), "v1");
 
         fs::remove_dir_all(&root).unwrap();
     }

@@ -5,6 +5,8 @@ dist-ssr/
 coverage/
 release/
 src-tauri/target/
+vendor/
+vendor.zip
 
 # Environment & Local Configs
 .env

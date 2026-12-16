@@ -7,17 +7,40 @@ import type {
   ClipboardState,
   ColumnWidths,
   FileOpProgress,
+  FileTagMap,
   FilterCriteria,
+  FilterHistoryItem,
   FilterPreset,
+  FolderDiffHistoryItem,
   LayoutNode,
   LayoutPreset,
   PaneNode,
   SplitDirection,
   TabState,
+  TagDefinition,
   ToastItem,
   WorkspaceConfig,
   WorkspaceIconId,
 } from '../types/explorer';
+import {
+  clearDiffHistory,
+  removeDiffHistoryItem,
+  sortDiffHistory,
+  togglePinDiffHistory,
+  upsertDiffHistory,
+} from '../utils/diffHistory';
+import {
+  clearTagsOnPaths,
+  DEFAULT_TAGS,
+  remapTaggedPath,
+  removeTagDefinitionFromMap,
+  toggleTagOnPaths,
+} from '../utils/fileTags';
+import {
+  clearFilterHistory as clearFilterHistoryList,
+  removeFilterHistoryItem,
+  upsertFilterHistory,
+} from '../utils/filterHistory';
 import { getBaseName, getParentPath } from '../utils/format';
 import {
   closePane,
@@ -38,6 +61,18 @@ import {
   DEFAULT_WORKSPACE_ICON,
   normalizeWorkspace,
 } from '../utils/workspaceMeta';
+
+export const DEFAULT_DIFF_IGNORE_PATTERNS = [
+  '.git',
+  'node_modules',
+  'target',
+  'dist',
+  '.next',
+  '__pycache__',
+  'bin',
+  'obj',
+  '.vs',
+];
 
 export const DEFAULT_PRESETS: FilterPreset[] = [
   {
@@ -120,6 +155,9 @@ interface ExplorerStore {
   workspaces: WorkspaceConfig[];
   activeWorkspaceId: string | null;
   filterPresets: FilterPreset[];
+  filterHistory: FilterHistoryItem[];
+  tags: TagDefinition[];
+  fileTags: FileTagMap;
   previewVisible: boolean;
   previewWidth: number;
   sidebarVisible: boolean;
@@ -140,6 +178,18 @@ interface ExplorerStore {
   activeAiProfileId: string | null;
   aiSettingsOpen: boolean;
   aiDiffOpen: boolean;
+  aiDiffPresetPaths: { pathA: string; pathB: string } | null;
+  folderDiffOpen: boolean;
+  folderDiffLeft: string;
+  folderDiffRight: string;
+  folderDiffHistory: FolderDiffHistoryItem[];
+  folderDiffIgnorePatterns: string[];
+  draggingFiles: {
+    sourcePaneId: string;
+    sourceTabId: string;
+    sourceDir: string;
+    paths: string[];
+  } | null;
 
   initialize: () => Promise<void>;
   setActivePane: (paneId: string) => void;
@@ -184,6 +234,17 @@ interface ExplorerStore {
   addFilterPreset: (name: string, color: string, criteria: FilterCriteria) => void;
   deleteFilterPreset: (id: string) => void;
 
+  recordFilterHistory: (criteria: FilterCriteria, aiPrompt?: string) => void;
+  deleteFilterHistoryItem: (id: string) => void;
+  clearFilterHistory: () => void;
+
+  addTag: (name: string, color: string) => TagDefinition | null;
+  updateTag: (id: string, patch: { name?: string; color?: string }) => void;
+  deleteTag: (id: string) => void;
+  togglePathsTag: (paths: string[], tagId: string) => boolean;
+  clearPathsTags: (paths: string[]) => void;
+  remapFileTagPath: (oldPath: string, newPath: string) => void;
+
   saveWorkspace: (
     name: string,
     options?: { color?: string; icon?: WorkspaceIconId },
@@ -214,8 +275,30 @@ interface ExplorerStore {
   deleteAiProfile: (id: string) => void;
   openAiSettings: () => void;
   closeAiSettings: () => void;
-  openAiDiff: () => void;
+  openAiDiff: (pathA?: string, pathB?: string) => void;
   closeAiDiff: () => void;
+  openFolderDiff: (left?: string, right?: string) => void;
+  closeFolderDiff: () => void;
+  saveFolderDiffHistory: (
+    item: Omit<FolderDiffHistoryItem, 'id' | 'pinned'> & {
+      name?: string;
+      pinned?: boolean;
+    },
+  ) => void;
+  togglePinFolderDiffHistory: (id: string, customName?: string) => void;
+  deleteFolderDiffHistory: (id: string) => void;
+  clearFolderDiffHistory: (includePinned?: boolean) => void;
+  setFolderDiffIgnorePatterns: (patterns: string[]) => void;
+  resetFolderDiffIgnorePatterns: () => void;
+  setDraggingFiles: (
+    payload: {
+      sourcePaneId: string;
+      sourceTabId: string;
+      sourceDir: string;
+      paths: string[];
+    } | null,
+  ) => void;
+  performFileDrop: (destDir: string, mode: 'move' | 'copy') => Promise<void>;
 }
 
 const initialLayout = createPresetLayout('dual-v', 'C:\\');
@@ -280,6 +363,9 @@ export const useExplorerStore = create<ExplorerStore>()(
     workspaces: [],
     activeWorkspaceId: null,
     filterPresets: DEFAULT_PRESETS,
+    filterHistory: [],
+    tags: DEFAULT_TAGS,
+    fileTags: {},
     previewVisible: true,
     previewWidth: 340,
     sidebarVisible: true,
@@ -300,17 +386,40 @@ export const useExplorerStore = create<ExplorerStore>()(
     activeAiProfileId: null,
     aiSettingsOpen: false,
     aiDiffOpen: false,
+    aiDiffPresetPaths: null,
+    folderDiffOpen: false,
+    folderDiffLeft: '',
+    folderDiffRight: '',
+    folderDiffHistory: [],
+    folderDiffIgnorePatterns: [...DEFAULT_DIFF_IGNORE_PATTERNS],
+    draggingFiles: null,
 
     initialize: async () => {
       if (get().initialized) return;
       if (isTauri()) {
         try {
-          const [sessionRaw, wsRaw, presetsRaw, aiRaw, profilesRaw] = await Promise.all([
+          const [
+            sessionRaw,
+            wsRaw,
+            presetsRaw,
+            filterHistoryRaw,
+            tagsRaw,
+            fileTagsRaw,
+            aiRaw,
+            profilesRaw,
+            diffHistoryRaw,
+            diffIgnoreRaw,
+          ] = await Promise.all([
             tauriApi.loadAppData('session'),
             tauriApi.loadAppData('workspaces'),
             tauriApi.loadAppData('filter_presets'),
+            tauriApi.loadAppData('filter_history'),
+            tauriApi.loadAppData('tags'),
+            tauriApi.loadAppData('file_tags'),
             tauriApi.loadAppData('ai_config'),
             tauriApi.loadAppData('ai_profiles'),
+            tauriApi.loadAppData('diff_history'),
+            tauriApi.loadAppData('diff_ignore_patterns'),
           ]);
 
           set((s) => {
@@ -370,6 +479,36 @@ export const useExplorerStore = create<ExplorerStore>()(
                 // Ignore
               }
             }
+            if (filterHistoryRaw) {
+              try {
+                const parsed = JSON.parse(filterHistoryRaw) as FilterHistoryItem[];
+                if (Array.isArray(parsed)) {
+                  s.filterHistory = parsed;
+                }
+              } catch {
+                // Ignore
+              }
+            }
+            if (tagsRaw) {
+              try {
+                const parsed = JSON.parse(tagsRaw) as TagDefinition[];
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                  s.tags = parsed;
+                }
+              } catch {
+                // Ignore
+              }
+            }
+            if (fileTagsRaw) {
+              try {
+                const parsed = JSON.parse(fileTagsRaw) as FileTagMap;
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  s.fileTags = parsed;
+                }
+              } catch {
+                // Ignore
+              }
+            }
             if (aiRaw) {
               try {
                 const parsed = JSON.parse(aiRaw) as Partial<AiConfig>;
@@ -382,6 +521,26 @@ export const useExplorerStore = create<ExplorerStore>()(
               try {
                 const parsed = JSON.parse(profilesRaw) as AiProfile[];
                 if (Array.isArray(parsed)) s.aiProfiles = parsed;
+              } catch {
+                // Ignore
+              }
+            }
+            if (diffHistoryRaw) {
+              try {
+                const parsed = JSON.parse(diffHistoryRaw) as FolderDiffHistoryItem[];
+                if (Array.isArray(parsed)) {
+                  s.folderDiffHistory = sortDiffHistory(parsed);
+                }
+              } catch {
+                // Ignore
+              }
+            }
+            if (diffIgnoreRaw) {
+              try {
+                const parsed = JSON.parse(diffIgnoreRaw) as string[];
+                if (Array.isArray(parsed)) {
+                  s.folderDiffIgnorePatterns = parsed;
+                }
               } catch {
                 // Ignore
               }
@@ -837,6 +996,119 @@ export const useExplorerStore = create<ExplorerStore>()(
       }
     },
 
+    recordFilterHistory: (criteria, aiPrompt) => {
+      const prev = get().filterHistory;
+      const next = upsertFilterHistory(prev, criteria, { aiPrompt, tags: get().tags });
+      if (next === prev) return;
+      set((s) => {
+        s.filterHistory = next;
+      });
+      if (isTauri()) {
+        tauriApi
+          .saveAppData('filter_history', JSON.stringify(get().filterHistory))
+          .catch(() => {});
+      }
+    },
+
+    deleteFilterHistoryItem: (id) => {
+      set((s) => {
+        s.filterHistory = removeFilterHistoryItem(s.filterHistory, id);
+      });
+      if (isTauri()) {
+        tauriApi
+          .saveAppData('filter_history', JSON.stringify(get().filterHistory))
+          .catch(() => {});
+      }
+    },
+
+    clearFilterHistory: () => {
+      set((s) => {
+        s.filterHistory = clearFilterHistoryList();
+      });
+      if (isTauri()) {
+        tauriApi
+          .saveAppData('filter_history', JSON.stringify(get().filterHistory))
+          .catch(() => {});
+      }
+    },
+
+    addTag: (name, color) => {
+      const trimmed = name.trim();
+      if (!trimmed) return null;
+      const newTag: TagDefinition = {
+        id: genId('tag'),
+        name: trimmed,
+        color,
+      };
+      set((s) => {
+        s.tags.push(newTag);
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('tags', JSON.stringify(get().tags)).catch(() => {});
+      }
+      return newTag;
+    },
+
+    updateTag: (id, patch) => {
+      set((s) => {
+        const target = s.tags.find((t) => t.id === id);
+        if (!target) return;
+        if (patch.name !== undefined && patch.name.trim()) {
+          target.name = patch.name.trim();
+        }
+        if (patch.color !== undefined) {
+          target.color = patch.color;
+        }
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('tags', JSON.stringify(get().tags)).catch(() => {});
+      }
+    },
+
+    deleteTag: (id) => {
+      set((s) => {
+        s.tags = s.tags.filter((t) => t.id !== id);
+        s.fileTags = removeTagDefinitionFromMap(s.fileTags, id);
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('tags', JSON.stringify(get().tags)).catch(() => {});
+        tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
+      }
+    },
+
+    togglePathsTag: (paths, tagId) => {
+      const { next, added } = toggleTagOnPaths(get().fileTags, paths, tagId);
+      set((s) => {
+        s.fileTags = next;
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
+      }
+      return added;
+    },
+
+    clearPathsTags: (paths) => {
+      const next = clearTagsOnPaths(get().fileTags, paths);
+      if (next === get().fileTags) return;
+      set((s) => {
+        s.fileTags = next;
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
+      }
+    },
+
+    remapFileTagPath: (oldPath, newPath) => {
+      const next = remapTaggedPath(get().fileTags, oldPath, newPath);
+      if (next === get().fileTags) return;
+      set((s) => {
+        s.fileTags = next;
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
+      }
+    },
+
     saveWorkspace: (name, options) => {
       const trimmed = name.trim();
       if (!trimmed) return;
@@ -1170,8 +1442,9 @@ export const useExplorerStore = create<ExplorerStore>()(
       });
     },
 
-    openAiDiff: () => {
+    openAiDiff: (pathA, pathB) => {
       set((s) => {
+        s.aiDiffPresetPaths = pathA && pathB ? { pathA, pathB } : null;
         s.aiDiffOpen = true;
       });
     },
@@ -1179,7 +1452,202 @@ export const useExplorerStore = create<ExplorerStore>()(
     closeAiDiff: () => {
       set((s) => {
         s.aiDiffOpen = false;
+        s.aiDiffPresetPaths = null;
       });
+    },
+
+    openFolderDiff: (left, right) => {
+      set((s) => {
+        const panes = getAllPanes(s.layoutTree);
+        const p0Tab = panes[0]?.tabs.find((t) => t.id === panes[0].activeTabId);
+        const p1Tab = panes[1]?.tabs.find((t) => t.id === panes[1].activeTabId);
+        s.folderDiffLeft = left ?? p0Tab?.path ?? 'C:\\';
+        s.folderDiffRight = right ?? p1Tab?.path ?? p0Tab?.path ?? 'C:\\';
+        s.folderDiffOpen = true;
+      });
+    },
+
+    closeFolderDiff: () => {
+      set((s) => {
+        s.folderDiffOpen = false;
+      });
+    },
+
+    saveFolderDiffHistory: (item) => {
+      set((s) => {
+        const next = upsertDiffHistory(s.folderDiffHistory, item);
+        s.folderDiffHistory = next;
+        if (isTauri()) {
+          tauriApi
+            .saveAppData('diff_history', JSON.stringify(next))
+            .catch(() => {});
+        }
+      });
+    },
+
+    togglePinFolderDiffHistory: (id, customName) => {
+      set((s) => {
+        const next = togglePinDiffHistory(s.folderDiffHistory, id, customName);
+        s.folderDiffHistory = next;
+        if (isTauri()) {
+          tauriApi
+            .saveAppData('diff_history', JSON.stringify(next))
+            .catch(() => {});
+        }
+      });
+    },
+
+    deleteFolderDiffHistory: (id) => {
+      set((s) => {
+        const next = removeDiffHistoryItem(s.folderDiffHistory, id);
+        s.folderDiffHistory = next;
+        if (isTauri()) {
+          tauriApi
+            .saveAppData('diff_history', JSON.stringify(next))
+            .catch(() => {});
+        }
+      });
+    },
+
+    clearFolderDiffHistory: (includePinned = false) => {
+      set((s) => {
+        const next = clearDiffHistory(s.folderDiffHistory, includePinned);
+        s.folderDiffHistory = next;
+        if (isTauri()) {
+          tauriApi
+            .saveAppData('diff_history', JSON.stringify(next))
+            .catch(() => {});
+        }
+      });
+    },
+
+    setFolderDiffIgnorePatterns: (patterns) => {
+      set((s) => {
+        const seen = new Set<string>();
+        const cleaned: string[] = [];
+        for (const p of patterns) {
+          const trimmed = p.trim();
+          const key = trimmed.toLowerCase();
+          if (trimmed && !seen.has(key)) {
+            seen.add(key);
+            cleaned.push(trimmed);
+          }
+        }
+        s.folderDiffIgnorePatterns = cleaned;
+        if (isTauri()) {
+          tauriApi
+            .saveAppData('diff_ignore_patterns', JSON.stringify(cleaned))
+            .catch(() => {});
+        }
+      });
+    },
+
+    resetFolderDiffIgnorePatterns: () => {
+      set((s) => {
+        s.folderDiffIgnorePatterns = [...DEFAULT_DIFF_IGNORE_PATTERNS];
+        if (isTauri()) {
+          tauriApi
+            .saveAppData(
+              'diff_ignore_patterns',
+              JSON.stringify(DEFAULT_DIFF_IGNORE_PATTERNS),
+            )
+            .catch(() => {});
+        }
+      });
+    },
+
+    setDraggingFiles: (payload) => {
+      set((s) => {
+        s.draggingFiles = payload;
+      });
+    },
+
+    performFileDrop: async (destDir, mode) => {
+      const drag = get().draggingFiles;
+      if (!drag || drag.paths.length === 0 || !isTauri()) {
+        set((s) => {
+          s.draggingFiles = null;
+        });
+        return;
+      }
+
+      const norm = (p: string) => {
+        let s = p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+        if (s.length === 2 && s.endsWith(':')) s += '\\';
+        return s;
+      };
+      const normDest = norm(destDir);
+
+      const validSources = drag.paths.filter((srcPath) => {
+        const normSrc = norm(srcPath);
+        const parent = getParentPath(srcPath);
+        const normParent = parent ? norm(parent) : '';
+        if (normParent === normDest) return false;
+        if (normDest === normSrc || normDest.startsWith(`${normSrc.replace(/\\+$/, '')}\\`)) {
+          return false;
+        }
+        return true;
+      });
+
+      if (validSources.length === 0) {
+        set((s) => {
+          s.draggingFiles = null;
+        });
+        return;
+      }
+
+      try {
+        let overwrite = false;
+        const conflicts = await tauriApi.checkNameConflicts(validSources, destDir);
+        if (conflicts.length > 0) {
+          const previewNames = conflicts.slice(0, 5).map((n) => `• ${n}`).join('\n');
+          const extra =
+            conflicts.length > 5 ? `\n...và ${conflicts.length - 5} mục khác` : '';
+          const confirmed = window.confirm(
+            `Thư mục "${getBaseName(destDir)}" đã có ${conflicts.length} mục trùng tên:\n${previewNames}${extra}\n\nBạn có muốn GHI ĐÈ không?`,
+          );
+          if (!confirmed) {
+            set((s) => {
+              s.draggingFiles = null;
+            });
+            return;
+          }
+          overwrite = true;
+        }
+
+        if (mode === 'copy') {
+          await tauriApi.copyItems(validSources, destDir, overwrite);
+          get().pushToast(
+            'success',
+            `Đã sao chép ${validSources.length} mục vào "${getBaseName(destDir)}"`,
+          );
+        } else {
+          await tauriApi.moveItems(validSources, destDir, overwrite);
+          const normDest = destDir.replace(/[\\/]+$/, '');
+          for (const srcPath of validSources) {
+            const dstPath = `${normDest}\\${getBaseName(srcPath)}`;
+            get().remapFileTagPath(srcPath, dstPath);
+          }
+          get().setSelectedPaths(drag.sourcePaneId, drag.sourceTabId, []);
+          get().pushToast(
+            'success',
+            `Đã di chuyển (Cut & Paste) ${validSources.length} mục vào "${getBaseName(destDir)}"`,
+          );
+        }
+
+        const dirsToRefresh = new Set<string>([drag.sourceDir, destDir]);
+        for (const srcPath of validSources) {
+          const p = getParentPath(srcPath);
+          if (p) dirsToRefresh.add(p);
+        }
+        dirsToRefresh.forEach((d) => get().triggerRefresh(d));
+      } catch (err) {
+        get().pushToast('error', String(err));
+      } finally {
+        set((s) => {
+          s.draggingFiles = null;
+        });
+      }
     },
   })),
 );

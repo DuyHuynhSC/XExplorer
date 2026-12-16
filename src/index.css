@@ -61,15 +61,19 @@ body,
   padding: 0;
   background-color: var(--bg-app);
   color: var(--text-primary);
-  font-family: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: "IBM Plex Sans", "Segoe UI", "Yu Gothic UI", "Meiryo", "BIZ UDPGothic", system-ui, -apple-system, sans-serif;
   font-size: 0.8125rem;
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
 }
 
 .font-mono-tabular {
-  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-family: "BIZ UDGothic", "Meiryo", "Yu Gothic", "MS Gothic", "JetBrains Mono", "Cascadia Code", Consolas, monospace;
   font-variant-numeric: tabular-nums;
+}
+
+.font-mono-cjk {
+  font-family: "BIZ UDGothic", "Meiryo", "Yu Gothic", "MS Gothic", "JetBrains Mono", "Cascadia Code", Consolas, monospace;
 }
 
 .tabular-nums {

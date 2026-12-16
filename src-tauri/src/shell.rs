@@ -1,17 +1,67 @@
 use std::process::Command;
 
 #[tauri::command]
-pub fn open_path(path: String) -> Result<(), String> {
+pub async fn open_path(path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        Command::new("cmd")
-            .args(["/C", "start", "", &path])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Không thể mở tệp: {}", e))?;
-        return Ok(());
+        tokio::task::spawn_blocking(move || {
+            use std::ffi::OsStr;
+            use std::os::windows::ffi::OsStrExt;
+            use std::path::Path;
+            use windows::core::PCWSTR;
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::System::Com::{
+                CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+            };
+            use windows::Win32::UI::Shell::ShellExecuteW;
+            use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+            let p = Path::new(&path);
+            if !p.exists() {
+                return Err(format!("Tệp không tồn tại: {}", path));
+            }
+
+            let file_w: Vec<u16> = OsStr::new(&path)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let dir_w: Option<Vec<u16>> = p
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(|d| d.as_os_str().encode_wide().chain(std::iter::once(0)).collect());
+            let dir_pcwstr = match &dir_w {
+                Some(v) => PCWSTR(v.as_ptr()),
+                None => PCWSTR::null(),
+            };
+
+            let hr = unsafe {
+                CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+            };
+            let res = unsafe {
+                ShellExecuteW(
+                    HWND::default(),
+                    PCWSTR::null(),
+                    PCWSTR(file_w.as_ptr()),
+                    PCWSTR::null(),
+                    dir_pcwstr,
+                    SW_SHOWNORMAL,
+                )
+            };
+            if hr.is_ok() {
+                unsafe { CoUninitialize() };
+            }
+
+            let code = res.0 as isize;
+            if code <= 32 {
+                if code == 31 {
+                    return Err("Không có ứng dụng mặc định được gán cho loại tệp này".to_string());
+                }
+                return Err(format!("Không thể mở tệp (mã lỗi ShellExecuteW: {})", code));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Lỗi tác vụ mở tệp: {}", e))?
     }
     #[cfg(not(windows))]
     {

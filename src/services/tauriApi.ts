@@ -17,13 +17,19 @@ import type {
   DriverReport,
   DriveInfo,
   FileEntry,
+  FileDiffResult,
   FileOpProgress,
   FilePreview,
+  FolderDiffOptions,
+  FolderDiffProgress,
+  FolderDiffReport,
   FolderSizeUpdate,
   FolderStats,
   OfficePreview,
   QuickAccessItem,
   SearchBatchPayload,
+  SyncDiffItem,
+  SyncDiffResult,
 } from '../types/explorer';
 
 export const isTauri = (): boolean =>
@@ -47,6 +53,9 @@ export const tauriApi = {
 
   moveItems: (sources: string[], destDir: string, overwrite = false) =>
     invoke<string[]>('move_items', { sources, destDir, overwrite }),
+
+  checkNameConflicts: (sources: string[], destDir: string) =>
+    invoke<string[]>('check_name_conflicts', { sources, destDir }),
 
   renameItem: (oldPath: string, newName: string) =>
     invoke<string>('rename_item', { oldPath, newName }),
@@ -192,4 +201,35 @@ export const tauriApi = {
 
   onAiStreamChunk: (cb: (payload: AiStreamChunk) => void): Promise<UnlistenFn> =>
     listen<AiStreamChunk>('ai-stream-chunk', (e) => cb(e.payload)),
+
+  startFolderDiff: (
+    leftDir: string,
+    rightDir: string,
+    options: FolderDiffOptions,
+  ) => invoke<FolderDiffReport>('start_folder_diff', { leftDir, rightDir, options }),
+
+  cancelFolderDiff: () => invoke<void>('cancel_folder_diff'),
+
+  onFolderDiffProgress: (
+    cb: (payload: FolderDiffProgress) => void,
+  ): Promise<UnlistenFn> =>
+    listen<FolderDiffProgress>('folder-diff-progress', (e) => cb(e.payload)),
+
+  computeFileDiff: (
+    leftPath: string | null,
+    rightPath: string | null,
+    ignoreWhitespace: boolean,
+    maxBytes?: number,
+    encoding?: string,
+  ) =>
+    invoke<FileDiffResult>('compute_file_diff', {
+      leftPath,
+      rightPath,
+      ignoreWhitespace,
+      maxBytes: maxBytes ?? null,
+      encoding: encoding ?? null,
+    }),
+
+  syncDiffFiles: (items: SyncDiffItem[]) =>
+    invoke<SyncDiffResult>('sync_diff_files', { items }),
 };

@@ -18,10 +18,18 @@ export function formatDateTime(ms: number): string {
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'tiff', 'avif']);
 const VIDEO_EXTS = new Set(['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'wma']);
-const DOC_EXTS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'rtf', 'csv', 'odt']);
+const DOC_EXTS = new Set([
+  'pdf', 'txt', 'md', 'log',
+  'doc', 'docx', 'docm', 'dotx', 'dotm', 'rtf', 'odt',
+  'xls', 'xlsx', 'xlsm', 'xlsb', 'xltx', 'xltm', 'csv', 'tsv', 'ods',
+  'ppt', 'pptx', 'pptm', 'ppsx', 'potx', 'odp',
+]);
 const CODE_EXTS = new Set([
   'rs', 'ts', 'tsx', 'js', 'jsx', 'py', 'go', 'java', 'c', 'cpp', 'h', 'hpp',
-  'cs', 'json', 'toml', 'yaml', 'yml', 'xml', 'html', 'css', 'scss', 'sql', 'sh', 'ps1', 'bat',
+  'cs', 'csx', 'razor', 'cshtml', 'csproj', 'sln', 'xaml', 'config', 'resx', 'props', 'targets',
+  'vb', 'vbs', 'vbproj', 'bas', 'cls', 'frm', 'vbhtml',
+  'sql', 'pks', 'pkb', 'pls', 'plb', 'prc', 'fnc', 'trg', 'vw', 'typ', 'ddl', 'dml', 'plsql',
+  'json', 'toml', 'yaml', 'yml', 'xml', 'html', 'css', 'scss', 'sh', 'ps1', 'bat', 'cmd',
 ]);
 const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso']);
 const EXEC_EXTS = new Set(['exe', 'msi', 'bat', 'cmd', 'ps1', 'appx']);
@@ -40,17 +48,23 @@ export function getFileCategory(extension: string, isDir: boolean): FileCategory
 }
 
 export function getBaseName(path: string): string {
-  const cleaned = path.replace(/[\\/]+$/, '');
+  const cleaned = path.replace(/\//g, '\\').replace(/\\+$/, '');
   if (!cleaned) return path;
   if (/^[a-zA-Z]:$/.test(cleaned)) return `${cleaned}\\`;
-  const parts = cleaned.split(/[\\/]/);
+  if (/^\\\\[^\\]+\\[^\\]+$/.test(cleaned)) return cleaned;
+  const parts = cleaned.split('\\');
   return parts[parts.length - 1] || cleaned;
 }
 
 export function getParentPath(path: string): string | null {
-  const cleaned = path.replace(/[\\/]+$/, '');
+  const cleaned = path.replace(/\//g, '\\').replace(/\\+$/, '');
   if (/^[a-zA-Z]:$/.test(cleaned)) return null;
-  const idx = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'));
+  if (cleaned.startsWith('\\\\')) {
+    const parts = cleaned.slice(2).split('\\').filter(Boolean);
+    if (parts.length <= 2) return null;
+    return `\\\\${parts.slice(0, -1).join('\\')}`;
+  }
+  const idx = cleaned.lastIndexOf('\\');
   if (idx <= 0) return null;
   const parent = cleaned.slice(0, idx);
   if (/^[a-zA-Z]:$/.test(parent)) return `${parent}\\`;
@@ -65,6 +79,21 @@ export interface PathSegment {
 export function getPathSegments(path: string): PathSegment[] {
   const normalized = path.replace(/\//g, '\\').replace(/\\+$/, '');
   if (!normalized) return [];
+  if (normalized.startsWith('\\\\')) {
+    const parts = normalized.slice(2).split('\\').filter(Boolean);
+    if (parts.length === 0) return [];
+    if (parts.length === 1) {
+      return [{ label: `\\\\${parts[0]}`, path: `\\\\${parts[0]}` }];
+    }
+    const root = `\\\\${parts[0]}\\${parts[1]}`;
+    const segments: PathSegment[] = [{ label: root, path: root }];
+    let acc = root;
+    for (let i = 2; i < parts.length; i++) {
+      acc = `${acc}\\${parts[i]}`;
+      segments.push({ label: parts[i], path: acc });
+    }
+    return segments;
+  }
   const parts = normalized.split('\\').filter(Boolean);
   const segments: PathSegment[] = [];
   let acc = '';

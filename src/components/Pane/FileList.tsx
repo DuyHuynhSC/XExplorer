@@ -10,6 +10,7 @@ import {
   Folder,
   Image,
   Music,
+  Tag,
   Terminal,
   Video,
 } from 'lucide-react';
@@ -22,8 +23,10 @@ import type {
   SortField,
   TabState,
 } from '../../types/explorer';
-import { formatBytes, formatDateTime, getFileCategory } from '../../utils/format';
+import { getTagsForPath, resolveTagDefinitions } from '../../utils/fileTags';
+import { formatBytes, formatDateTime, getBaseName, getFileCategory } from '../../utils/format';
 import { FileContextMenu } from './FileContextMenu';
+import { TagPickerPopover } from './TagPickerPopover';
 
 interface FileListProps {
   paneId: string;
@@ -35,9 +38,131 @@ interface FileListProps {
   onRefresh: () => void;
 }
 
+const EXCEL_EXTS = new Set(['xls', 'xlsx', 'xlsm', 'xlsb', 'xltx', 'xltm', 'ods', 'csv', 'tsv']);
+const WORD_EXTS = new Set(['doc', 'docx', 'docm', 'dotx', 'dotm', 'rtf', 'odt']);
+const PPT_EXTS = new Set(['ppt', 'pptx', 'pptm', 'ppsx', 'potx', 'odp']);
+
+type OfficeIconKind = 'excel' | 'word' | 'powerpoint' | 'pdf';
+
+function OfficeFileIcon({ kind, sizeClass }: { kind: OfficeIconKind; sizeClass: string }) {
+  if (kind === 'excel') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${sizeClass} shrink-0`} aria-hidden="true">
+        <path
+          d="M7 2.5h9l4 4V20a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 20V4A1.5 1.5 0 0 1 7 2.5Z"
+          fill="#E8F5EE"
+          stroke="#1D6F42"
+          strokeWidth="1.2"
+        />
+        <path d="M16 2.5v4h4" fill="none" stroke="#1D6F42" strokeWidth="1.2" strokeLinejoin="round" />
+        <path
+          d="M12.5 9.5h5.5M12.5 13h5.5M12.5 16.5h5.5M15.2 9.5v7"
+          stroke="#86C7A3"
+          strokeWidth="1.1"
+          strokeLinecap="round"
+        />
+        <rect x="2.5" y="7" width="11" height="11" rx="2" fill="#1D6F42" />
+        <path
+          d="M5.6 9.8 10.4 15.2M10.4 9.8 5.6 15.2"
+          stroke="#FFFFFF"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+
+  if (kind === 'word') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${sizeClass} shrink-0`} aria-hidden="true">
+        <path
+          d="M7 2.5h9l4 4V20a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 20V4A1.5 1.5 0 0 1 7 2.5Z"
+          fill="#EAF2FF"
+          stroke="#185ABD"
+          strokeWidth="1.2"
+        />
+        <path d="M16 2.5v4h4" fill="none" stroke="#185ABD" strokeWidth="1.2" strokeLinejoin="round" />
+        <path
+          d="M12.5 9.5h5.5M12.5 12.5h5.5M12.5 15.5h5.5"
+          stroke="#8BB4F0"
+          strokeWidth="1.2"
+          strokeLinecap="round"
+        />
+        <rect x="2.5" y="7" width="11" height="11" rx="2" fill="#185ABD" />
+        <path
+          d="M4.7 9.8 6.2 15.2 8 11.2 9.8 15.2 11.3 9.8"
+          fill="none"
+          stroke="#FFFFFF"
+          strokeWidth="1.55"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
+  if (kind === 'powerpoint') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${sizeClass} shrink-0`} aria-hidden="true">
+        <path
+          d="M7 2.5h9l4 4V20a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 20V4A1.5 1.5 0 0 1 7 2.5Z"
+          fill="#FFF0EB"
+          stroke="#D24726"
+          strokeWidth="1.2"
+        />
+        <path d="M16 2.5v4h4" fill="none" stroke="#D24726" strokeWidth="1.2" strokeLinejoin="round" />
+        <path d="M13 10.5h5v5h-5z" fill="#F4A592" />
+        <rect x="2.5" y="7" width="11" height="11" rx="2" fill="#D24726" />
+        <path
+          d="M6.2 15.2V9.8h2.2a1.7 1.7 0 0 1 0 3.4H6.2"
+          fill="none"
+          stroke="#FFFFFF"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 24 24" className={`${sizeClass} shrink-0`} aria-hidden="true">
+      <path
+        d="M6 2.5h9l4.5 4.5V20a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 20V4A1.5 1.5 0 0 1 6 2.5Z"
+        fill="#FEECEC"
+        stroke="#DC2626"
+        strokeWidth="1.2"
+      />
+      <path d="M15 2.5V7h4.5" fill="none" stroke="#DC2626" strokeWidth="1.2" strokeLinejoin="round" />
+      <rect x="3" y="11" width="14" height="7" rx="1.6" fill="#DC2626" />
+      <path
+        d="M5.4 16V13h1.2a1 1 0 0 1 0 2H5.4M8.8 16v-3h1.1a1.5 1.5 0 0 1 0 3H8.8M12.8 16v-3h1.9M12.8 14.5h1.5"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function renderFileIcon(entry: FileEntry, sizeClass = 'w-4 h-4') {
   if (entry.is_dir) {
     return <Folder className={`${sizeClass} shrink-0 text-sky-400 fill-sky-400/20`} />;
+  }
+  const ext = entry.extension.toLowerCase();
+  if (EXCEL_EXTS.has(ext)) {
+    return <OfficeFileIcon kind="excel" sizeClass={sizeClass} />;
+  }
+  if (WORD_EXTS.has(ext)) {
+    return <OfficeFileIcon kind="word" sizeClass={sizeClass} />;
+  }
+  if (PPT_EXTS.has(ext)) {
+    return <OfficeFileIcon kind="powerpoint" sizeClass={sizeClass} />;
+  }
+  if (ext === 'pdf') {
+    return <OfficeFileIcon kind="pdf" sizeClass={sizeClass} />;
   }
   const cat = getFileCategory(entry.extension, false);
   switch (cat) {
@@ -58,6 +183,19 @@ export function renderFileIcon(entry: FileEntry, sizeClass = 'w-4 h-4') {
     default:
       return <File className={`${sizeClass} shrink-0 text-[var(--text-secondary)]`} />;
   }
+}
+
+function getRelativeParentDir(entryPath: string, rootPath: string): string {
+  const normRoot = rootPath.replace(/[\\/]+$/, '');
+  const idx = Math.max(entryPath.lastIndexOf('\\'), entryPath.lastIndexOf('/'));
+  if (idx <= 0) return '';
+  const parent = entryPath.slice(0, idx);
+  if (parent.toLowerCase() === normRoot.toLowerCase()) return '';
+  if (parent.toLowerCase().startsWith(normRoot.toLowerCase())) {
+    const rest = parent.slice(normRoot.length).replace(/^[\\/]+/, '');
+    return rest || '';
+  }
+  return parent;
 }
 
 export const FileList: React.FC<FileListProps> = ({
@@ -84,6 +222,12 @@ export const FileList: React.FC<FileListProps> = ({
     setColumnWidth,
     resetColumnWidth,
     showGridLines,
+    draggingFiles,
+    setDraggingFiles,
+    performFileDrop,
+    tags,
+    fileTags,
+    remapFileTagPath,
   } = useExplorerStore();
 
   const gridTemplateColumns = `minmax(160px, 1fr) ${columnWidths.extension}px ${columnWidths.size}px ${columnWidths.modified}px ${columnWidths.attrs}px`;
@@ -112,13 +256,20 @@ export const FileList: React.FC<FileListProps> = ({
   const lastClickedIndexRef = useRef<number | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
+  const [dragCopyMode, setDragCopyMode] = useState(false);
   const [fallbackMenu, setFallbackMenu] = useState<{
+    x: number;
+    y: number;
+    paths: string[];
+  } | null>(null);
+  const [tagPicker, setTagPicker] = useState<{
     x: number;
     y: number;
     paths: string[];
   } | null>(null);
 
   const selectedSet = new Set(tab.selectedPaths);
+  const showRelativePath = Boolean(tab.filter.deepSearch);
 
   useEffect(() => {
     if (renamingTarget && renamingTarget.paneId === paneId) {
@@ -130,13 +281,28 @@ export const FileList: React.FC<FileListProps> = ({
   const rowVirtualizer = useVirtualizer({
     count: tab.viewMode === 'details' ? entries.length : 0,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => Math.round(28 * fontScale),
+    estimateSize: () => Math.round((showRelativePath ? 38 : 28) * fontScale),
     overscan: 12,
   });
 
   useEffect(() => {
     rowVirtualizer.measure();
-  }, [fontScale, rowVirtualizer]);
+  }, [fontScale, showRelativePath, rowVirtualizer]);
+
+  useEffect(() => {
+    const onSelectAll = (e: Event) => {
+      const custom = e as CustomEvent<{ paneId?: string }>;
+      if (custom.detail?.paneId === paneId) {
+        setSelectedPaths(
+          paneId,
+          tab.id,
+          entries.map((item) => item.path),
+        );
+      }
+    };
+    window.addEventListener('xexplorer:select-all', onSelectAll);
+    return () => window.removeEventListener('xexplorer:select-all', onSelectAll);
+  }, [paneId, tab.id, entries, setSelectedPaths]);
 
   const handleSort = (field: SortField) => {
     updateTabState(paneId, tab.id, (t) => {
@@ -195,6 +361,9 @@ export const FileList: React.FC<FileListProps> = ({
         setSelectedPaths(paneId, tab.id, [res.path]);
         setPreviewVisible(true);
         break;
+      case 'AssignTag':
+        setTagPicker({ x: e.clientX, y: e.clientY, paths: res.paths });
+        break;
       case 'HandledByShell':
         setTimeout(onRefresh, 120);
         break;
@@ -247,6 +416,7 @@ export const FileList: React.FC<FileListProps> = ({
     if (!trimmed || trimmed === entry.name || !isTauri()) return;
     try {
       const newPath = await tauriApi.renameItem(entry.path, trimmed);
+      remapFileTagPath(entry.path, newPath);
       setSelectedPaths(paneId, tab.id, [newPath]);
       onRefresh();
     } catch (err) {
@@ -254,33 +424,32 @@ export const FileList: React.FC<FileListProps> = ({
     }
   };
 
-  // Drag & Drop handlers for moving/copying files across panels or into folders
+  // Drag & Drop handlers for Cut & Paste (default) or Copy & Paste (Ctrl)
   const handleDragStart = (entry: FileEntry, e: React.DragEvent) => {
     const paths = selectedSet.has(entry.path) ? tab.selectedPaths : [entry.path];
-    e.dataTransfer.setData('application/x-xexplorer-paths', JSON.stringify(paths));
+    setDraggingFiles({
+      sourcePaneId: paneId,
+      sourceTabId: tab.id,
+      sourceDir: tab.path,
+      paths,
+    });
+    e.dataTransfer.setData('text/plain', paths[0]);
     e.dataTransfer.effectAllowed = 'copyMove';
+  };
+
+  const handleDragEnd = () => {
+    setDraggingFiles(null);
+    setDropTargetDir(null);
+    setDragCopyMode(false);
   };
 
   const handleDropToFolder = async (destDir: string, e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const isCopy = e.ctrlKey;
     setDropTargetDir(null);
-    const raw = e.dataTransfer.getData('application/x-xexplorer-paths');
-    if (!raw || !isTauri()) return;
-    try {
-      const sources = JSON.parse(raw) as string[];
-      if (sources.length === 0) return;
-      if (e.ctrlKey) {
-        await tauriApi.copyItems(sources, destDir, false);
-        pushToast('success', `Đã sao chép ${sources.length} mục`);
-      } else {
-        await tauriApi.moveItems(sources, destDir, false);
-        pushToast('success', `Đã di chuyển ${sources.length} mục`);
-      }
-      onRefresh();
-    } catch (err) {
-      pushToast('error', String(err));
-    }
+    setDragCopyMode(false);
+    await performFileDrop(destDir, isCopy ? 'copy' : 'move');
   };
 
   const renderSortIcon = (field: SortField) => {
@@ -300,20 +469,31 @@ export const FileList: React.FC<FileListProps> = ({
     );
   }
 
+  const isContainerDropActive =
+    Boolean(draggingFiles) &&
+    dropTargetDir === tab.path &&
+    draggingFiles?.sourceDir.toLowerCase() !== tab.path.toLowerCase();
+
   return (
     <div
       className={`flex-1 min-h-0 flex flex-col relative ${
-        dropTargetDir === tab.path ? 'ring-2 ring-inset ring-[var(--accent)]' : ''
+        isContainerDropActive ? 'ring-2 ring-inset ring-[var(--accent-cta)]' : ''
       }`}
       onClick={() => setSelectedPaths(paneId, tab.id, [])}
       onContextMenu={handleBackgroundContextMenu}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('application/x-xexplorer-paths')) {
+        if (draggingFiles && draggingFiles.paths.length > 0) {
           e.preventDefault();
+          e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+          setDragCopyMode(e.ctrlKey);
           setDropTargetDir(tab.path);
         }
       }}
-      onDragLeave={() => setDropTargetDir(null)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setDropTargetDir(null);
+        }
+      }}
       onDrop={(e) => handleDropToFolder(tab.path, e)}
     >
       {/* Details Header */}
@@ -432,19 +612,31 @@ export const FileList: React.FC<FileListProps> = ({
               const isRenaming =
                 renamingTarget?.paneId === paneId && renamingTarget.path === entry.path;
               const isDropFolder = entry.is_dir && dropTargetDir === entry.path;
+              const isBeingDragged = Boolean(
+                draggingFiles?.paths.includes(entry.path),
+              );
+              const itemTags = resolveTagDefinitions(
+                getTagsForPath(fileTags, entry.path),
+                tags,
+              );
+              const primaryTag = itemTags[0];
 
               return (
                 <div
                   key={entry.path}
                   draggable={!isRenaming}
                   onDragStart={(e) => handleDragStart(entry, e)}
+                  onDragEnd={handleDragEnd}
                   onDragOver={(e) => {
                     if (
                       entry.is_dir &&
-                      e.dataTransfer.types.includes('application/x-xexplorer-paths')
+                      draggingFiles &&
+                      !draggingFiles.paths.includes(entry.path)
                     ) {
                       e.preventDefault();
                       e.stopPropagation();
+                      e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+                      setDragCopyMode(e.ctrlKey);
                       setDropTargetDir(entry.path);
                     }
                   }}
@@ -462,8 +654,16 @@ export const FileList: React.FC<FileListProps> = ({
                     width: '100%',
                     height: `${vRow.size}px`,
                     transform: `translateY(${vRow.start}px)`,
+                    ...(primaryTag && !isDropFolder
+                      ? {
+                          boxShadow: `inset 3px 0 0 ${primaryTag.color}`,
+                          backgroundColor: isSelected
+                            ? `${primaryTag.color}28`
+                            : `${primaryTag.color}14`,
+                        }
+                      : {}),
                   }}
-                  className={`grid items-center px-2 text-xs cursor-pointer transition-colors duration-75 ${
+                  className={`group grid items-center px-2 text-xs cursor-pointer transition-colors duration-75 ${
                     showGridLines ? 'border-b border-[var(--border-subtle)]/60' : ''
                   } ${
                     isDropFolder
@@ -471,7 +671,7 @@ export const FileList: React.FC<FileListProps> = ({
                       : isSelected
                         ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
                         : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
-                  } ${entry.is_hidden ? 'opacity-65' : ''}`}
+                  } ${isBeingDragged ? 'opacity-45' : entry.is_hidden ? 'opacity-65' : ''}`}
                 >
                   <div
                     className={`flex items-center gap-2 min-w-0 pr-2 h-full ${
@@ -494,9 +694,72 @@ export const FileList: React.FC<FileListProps> = ({
                         className="flex-1 min-w-0 px-1 py-0.5 text-xs rounded bg-[var(--bg-app)] border border-[var(--accent)] text-[var(--text-primary)] focus:outline-none"
                       />
                     ) : (
-                      <span className="truncate" title={entry.path}>
-                        {entry.name}
-                      </span>
+                      <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`truncate ${primaryTag ? 'font-medium' : ''}`}
+                            style={primaryTag ? { color: primaryTag.color } : undefined}
+                            title={entry.path}
+                          >
+                            {entry.name}
+                          </div>
+                          {showRelativePath &&
+                            (() => {
+                              const relDir = getRelativeParentDir(entry.path, tab.path);
+                              return relDir ? (
+                                <div
+                                  className="truncate text-[0.625rem] font-mono-tabular text-[var(--text-muted)] leading-tight"
+                                  title={relDir}
+                                >
+                                  {relDir}
+                                </div>
+                              ) : null;
+                            })()}
+                        </div>
+                        {itemTags.length > 0 && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            {itemTags.slice(0, 3).map((t) => (
+                              <span
+                                key={t.id}
+                                title={t.name}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[0.625rem] font-medium border"
+                                style={{
+                                  backgroundColor: `${t.color}20`,
+                                  borderColor: `${t.color}55`,
+                                  color: t.color,
+                                }}
+                              >
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full"
+                                  style={{ backgroundColor: t.color }}
+                                />
+                                <span className="hidden xl:inline max-w-16 truncate">
+                                  {t.name}
+                                </span>
+                              </span>
+                            ))}
+                            {itemTags.length > 3 && (
+                              <span className="text-[0.625rem] text-[var(--text-muted)]">
+                                +{itemTags.length - 3}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          title="Gắn Tag màu (1-9)"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const targetPaths = selectedSet.has(entry.path)
+                              ? tab.selectedPaths
+                              : [entry.path];
+                            setTagPicker({ x: e.clientX, y: e.clientY, paths: targetPaths });
+                          }}
+                          className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--bg-muted)] text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer shrink-0 transition-opacity"
+                        >
+                          <Tag className="w-3 h-3" />
+                        </button>
+                      </div>
                     )}
                   </div>
                   <span
@@ -541,23 +804,88 @@ export const FileList: React.FC<FileListProps> = ({
           <div className="p-2 grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-1.5">
             {entries.map((entry, idx) => {
               const isSelected = selectedSet.has(entry.path);
+              const isDropFolder = entry.is_dir && dropTargetDir === entry.path;
+              const isBeingDragged = Boolean(
+                draggingFiles?.paths.includes(entry.path),
+              );
+              const itemTags = resolveTagDefinitions(
+                getTagsForPath(fileTags, entry.path),
+                tags,
+              );
+              const primaryTag = itemTags[0];
               return (
                 <div
                   key={entry.path}
                   draggable
                   onDragStart={(e) => handleDragStart(entry, e)}
+                  onDragEnd={handleDragEnd}
+                  onDragOver={(e) => {
+                    if (
+                      entry.is_dir &&
+                      draggingFiles &&
+                      !draggingFiles.paths.includes(entry.path)
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+                      setDragCopyMode(e.ctrlKey);
+                      setDropTargetDir(entry.path);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (entry.is_dir) handleDropToFolder(entry.path, e);
+                  }}
                   onClick={(e) => handleItemClick(entry, idx, e)}
                   onDoubleClick={() => handleOpenEntry(entry)}
                   onContextMenu={(e) => handleItemContextMenu(entry, e)}
                   title={entry.path}
+                  style={
+                    primaryTag && !isDropFolder
+                      ? {
+                          backgroundColor: isSelected ? `${primaryTag.color}28` : `${primaryTag.color}14`,
+                          borderColor: isSelected ? primaryTag.color : `${primaryTag.color}40`,
+                        }
+                      : undefined
+                  }
                   className={`flex flex-col items-center p-2 rounded-md border text-center cursor-pointer transition-colors ${
-                    isSelected
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
-                      : 'border-transparent hover:bg-[var(--bg-hover)]'
-                  }`}
+                    isDropFolder
+                      ? 'bg-[var(--accent-cta-soft)] border-[var(--accent-cta)] ring-1 ring-[var(--accent-cta)]'
+                      : isSelected
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
+                        : 'border-transparent hover:bg-[var(--bg-hover)]'
+                  } ${isBeingDragged ? 'opacity-45' : ''}`}
                 >
                   {renderFileIcon(entry, 'w-8 h-8 mb-1.5')}
-                  <span className="w-full text-xs truncate">{entry.name}</span>
+                  <span
+                    className={`w-full text-xs truncate ${primaryTag ? 'font-medium' : ''}`}
+                    style={primaryTag ? { color: primaryTag.color } : undefined}
+                  >
+                    {entry.name}
+                  </span>
+                  {itemTags.length > 0 && (
+                    <div className="flex items-center justify-center gap-1 mt-0.5">
+                      {itemTags.slice(0, 4).map((t) => (
+                        <span
+                          key={t.id}
+                          title={t.name}
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: t.color }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {showRelativePath &&
+                    (() => {
+                      const relDir = getRelativeParentDir(entry.path, tab.path);
+                      return relDir ? (
+                        <span
+                          className="w-full text-[0.5625rem] font-mono-tabular text-[var(--text-muted)] truncate"
+                          title={relDir}
+                        >
+                          {relDir}
+                        </span>
+                      ) : null;
+                    })()}
                   <span className="text-[0.625rem] font-mono-tabular text-[var(--text-muted)]">
                     {entry.is_dir ? 'Folder' : formatBytes(entry.size)}
                   </span>
@@ -568,6 +896,21 @@ export const FileList: React.FC<FileListProps> = ({
         )}
       </div>
 
+      {draggingFiles &&
+        dropTargetDir &&
+        (dropTargetDir !== tab.path ||
+          draggingFiles.sourceDir.toLowerCase() !== tab.path.toLowerCase()) && (
+          <div className="pointer-events-none absolute bottom-2 right-2 z-30 px-2.5 py-1 rounded-md border border-[var(--accent-cta)] bg-[var(--bg-surface)]/95 shadow-lg text-[11px] font-medium text-[var(--text-primary)]">
+            {dragCopyMode ? '📋 Sao chép' : '✂ Di chuyển'} {draggingFiles.paths.length} mục →{' '}
+            <span className="text-[var(--accent-cta)] font-semibold">
+              {getBaseName(dropTargetDir)}
+            </span>
+            {!dragCopyMode && (
+              <span className="text-[var(--text-muted)] ml-1">(giữ Ctrl để Copy)</span>
+            )}
+          </div>
+        )}
+
       {fallbackMenu && (
         <FileContextMenu
           x={fallbackMenu.x}
@@ -575,6 +918,18 @@ export const FileList: React.FC<FileListProps> = ({
           paths={fallbackMenu.paths}
           onClose={() => setFallbackMenu(null)}
           onRefresh={onRefresh}
+          onAssignTag={(paths) =>
+            setTagPicker({ x: fallbackMenu.x, y: fallbackMenu.y, paths })
+          }
+        />
+      )}
+
+      {tagPicker && (
+        <TagPickerPopover
+          x={tagPicker.x}
+          y={tagPicker.y}
+          paths={tagPicker.paths}
+          onClose={() => setTagPicker(null)}
         />
       )}
     </div>

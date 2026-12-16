@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import hljs from 'highlight.js';
 import {
   ExternalLink,
   File as FileIcon,
@@ -16,6 +15,7 @@ import {
 import { isTauri, tauriApi, toAssetUrl } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { AiMessage, FilePreview, FolderStats, OfficePreview } from '../../types/explorer';
+import { highlightCode, resolveHighlightLanguage } from '../../utils/codeHighlight';
 import { formatBytes, getBaseName, getFileCategory, getParentPath } from '../../utils/format';
 import { findPane, genId } from '../../utils/layoutTree';
 import { parseDelimitedText } from '../../utils/tableParser';
@@ -225,20 +225,15 @@ export const PreviewPanel: React.FC = () => {
     }
   }, [isJson, preview?.content]);
 
+  const langInfo = useMemo(() => resolveHighlightLanguage(ext), [ext]);
+
   const highlightedHtml = useMemo(() => {
     const src =
       isJson && jsonMode === 'pretty' && parsedJson?.ok
         ? parsedJson.pretty
         : preview?.content;
     if (!src || isMarkdown) return '';
-    try {
-      if (ext && hljs.getLanguage(ext)) {
-        return hljs.highlight(src, { language: ext }).value;
-      }
-      return hljs.highlightAuto(src).value;
-    } catch {
-      return '';
-    }
+    return highlightCode(src, ext);
   }, [preview?.content, ext, isMarkdown, isJson, jsonMode, parsedJson]);
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -614,6 +609,14 @@ export const PreviewPanel: React.FC = () => {
             <MarkdownPreview content={preview.content} filePath={targetPath} />
           ) : preview?.kind === 'text' && preview.content !== null ? (
             <div className="space-y-2">
+              {langInfo && (
+                <div className="flex items-center justify-between text-[0.6875rem] text-[var(--text-muted)]">
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-medium">
+                    {langInfo.label}
+                  </span>
+                  <span>{preview.line_count} dòng</span>
+                </div>
+              )}
               {preview.truncated && (
                 <div className="px-2 py-1 rounded text-[0.6875rem] bg-amber-500/15 text-amber-400 border border-amber-500/30">
                   Hiển thị 512 KB đầu tiên (Tổng {formatBytes(preview.total_bytes)})

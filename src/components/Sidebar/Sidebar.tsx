@@ -7,7 +7,9 @@ import {
   Image,
   Monitor,
   Music,
+  Network,
   PieChart,
+  RefreshCw,
   Video,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
@@ -49,15 +51,32 @@ export const Sidebar: React.FC = () => {
     activeWorkspaceId,
     loadWorkspace,
     openDiskAnalyzer,
+    draggingFiles,
+    performFileDrop,
+    tags,
+    fileTags,
+    updateTabFilter,
   } = useExplorerStore();
 
   const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [refreshingDrives, setRefreshingDrives] = useState(false);
+  const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
+
+  const loadDrives = () => {
+    if (!isTauri()) return;
+    setRefreshingDrives(true);
+    tauriApi
+      .getDrives()
+      .then(setDrives)
+      .catch(() => {})
+      .finally(() => setRefreshingDrives(false));
+  };
 
   useEffect(() => {
     if (!isTauri()) return;
     tauriApi.getQuickAccess().then(setQuickAccess).catch(() => {});
-    tauriApi.getDrives().then(setDrives).catch(() => {});
+    loadDrives();
   }, []);
 
   const activePane = findPane(layoutTree, activePaneId);
@@ -100,10 +119,25 @@ export const Sidebar: React.FC = () => {
                   }
                 }}
                 title={item.path}
+                onDragOver={(e) => {
+                  if (draggingFiles && draggingFiles.paths.length > 0) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+                    setDropTargetPath(item.path);
+                  }
+                }}
+                onDragLeave={() => setDropTargetPath(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDropTargetPath(null);
+                  performFileDrop(item.path, e.ctrlKey ? 'copy' : 'move');
+                }}
                 className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs cursor-pointer transition-colors duration-150 ${
-                  isActive
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  dropTargetPath === item.path
+                    ? 'bg-[var(--accent-cta-soft)] ring-1 ring-[var(--accent-cta)] text-[var(--accent-cta)] font-medium'
+                    : isActive
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 {renderQuickIcon(item.icon)}
@@ -116,13 +150,22 @@ export const Sidebar: React.FC = () => {
 
       {/* Drives */}
       <div>
-        <div className="px-2 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          Ổ đĩa (Drives)
+        <div className="px-2 pb-1 flex items-center justify-between text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <span>Ổ đĩa (Drives)</span>
+          <button
+            type="button"
+            onClick={loadDrives}
+            title="Làm mới danh sách ổ đĩa (cục bộ & ổ mạng)"
+            className="p-0.5 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${refreshingDrives ? 'animate-spin' : ''}`} />
+          </button>
         </div>
         <div className="space-y-1">
           {drives.map((drive) => {
             const used = Math.max(0, drive.total_bytes - drive.available_bytes);
             const pct = drive.total_bytes > 0 ? Math.round((used / drive.total_bytes) * 100) : 0;
+            const isNetwork = drive.kind === 'Network';
             const isActive =
               activeTab?.path.toLowerCase() === drive.mount_point.toLowerCase();
             return (
@@ -130,16 +173,39 @@ export const Sidebar: React.FC = () => {
                 key={drive.mount_point}
                 type="button"
                 onClick={(e) => handleNavigate(drive.mount_point, e)}
-                title={`${drive.name} — Còn trống ${formatBytes(drive.available_bytes)} / ${formatBytes(drive.total_bytes)}`}
+                title={
+                  drive.total_bytes > 0
+                    ? `${drive.name} — Còn trống ${formatBytes(drive.available_bytes)} / ${formatBytes(drive.total_bytes)}`
+                    : `${drive.name} (${drive.kind})`
+                }
+                onDragOver={(e) => {
+                  if (draggingFiles && draggingFiles.paths.length > 0) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+                    setDropTargetPath(drive.mount_point);
+                  }
+                }}
+                onDragLeave={() => setDropTargetPath(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDropTargetPath(null);
+                  performFileDrop(drive.mount_point, e.ctrlKey ? 'copy' : 'move');
+                }}
                 className={`w-full text-left px-2 py-1.5 rounded cursor-pointer transition-colors duration-150 ${
-                  isActive
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                  dropTargetPath === drive.mount_point
+                    ? 'bg-[var(--accent-cta-soft)] ring-1 ring-[var(--accent-cta)]'
+                    : isActive
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1 text-xs font-medium">
                   <div className="flex items-center gap-2 min-w-0">
-                    <HardDrive className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
+                    {isNetwork ? (
+                      <Network className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                    ) : (
+                      <HardDrive className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
+                    )}
                     <span className="truncate">{drive.name}</span>
                   </div>
                   <span
@@ -161,24 +227,82 @@ export const Sidebar: React.FC = () => {
                     <PieChart className="w-3 h-3" />
                   </span>
                 </div>
-                <div className="mt-1.5 h-1.5 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${pct}%`,
-                      backgroundColor: pct > 90 ? 'var(--destructive)' : 'var(--accent)',
-                    }}
-                  />
-                </div>
-                <div className="mt-1 flex justify-between text-[0.625rem] text-[var(--text-secondary)] font-mono-tabular">
-                  <span>Trống {formatBytes(drive.available_bytes)}</span>
-                  <span>{pct}%</span>
-                </div>
+                {drive.total_bytes > 0 ? (
+                  <>
+                    <div className="mt-1.5 h-1.5 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${pct}%`,
+                          backgroundColor: pct > 90 ? 'var(--destructive)' : 'var(--accent)',
+                        }}
+                      />
+                    </div>
+                    <div className="mt-1 flex justify-between text-[0.625rem] text-[var(--text-secondary)] font-mono-tabular">
+                      <span>Trống {formatBytes(drive.available_bytes)}</span>
+                      <span>{pct}%</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="mt-1 text-[0.625rem] text-[var(--text-muted)]">
+                    {isNetwork ? 'Ổ đĩa mạng' : 'Chưa sẵn sàng'}
+                  </div>
+                )}
               </button>
             );
           })}
         </div>
       </div>
+
+      {/* Tags màu */}
+      {tags.length > 0 && (
+        <div>
+          <div className="px-2 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Tags màu
+          </div>
+          <div className="space-y-0.5">
+            {tags.map((tag) => {
+              const isFiltering = activeTab?.filter.tagIds?.includes(tag.id) ?? false;
+              const count = Object.values(fileTags).filter((ids) =>
+                ids.includes(tag.id),
+              ).length;
+              return (
+                <button
+                  key={tag.id}
+                  type="button"
+                  onClick={() => {
+                    if (!activePane || !activeTab) return;
+                    const current = activeTab.filter.tagIds ?? [];
+                    const next = isFiltering
+                      ? current.filter((id) => id !== tag.id)
+                      : [...current, tag.id];
+                    updateTabFilter(activePane.id, activeTab.id, { tagIds: next });
+                  }}
+                  title={`Lọc theo tag "${tag.name}"`}
+                  className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded text-xs cursor-pointer transition-colors duration-150 ${
+                    isFiltering
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: tag.color }}
+                    />
+                    <span className="truncate">{tag.name}</span>
+                  </span>
+                  {count > 0 && (
+                    <span className="text-[0.625rem] font-mono-tabular text-[var(--text-muted)]">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Workspaces */}
       {workspaces.length > 0 && (

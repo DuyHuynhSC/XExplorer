@@ -570,14 +570,16 @@ pub async fn ai_natural_filter(
 Hôm nay là ngày: {}.
 Chỉ trả về DUY NHẤT một JSON object hợp lệ (không giải thích ngoài JSON) với các field tùy chọn:
 {{
-  "query": "chuỗi từ khóa hoặc null. Hỗ trợ: A;B (OR), !(A;B) (loại trừ), ext:pdf,xlsx",
+  "query": "chuỗi từ khóa hoặc null. Hỗ trợ: A;B (OR), !(A;B) (loại trừ), ext:pdf,xlsx, mod:>today, mod:>now",
   "mode": "substring" | "glob" | "regex",
   "category": "all" | "folder" | "file" | "image" | "video" | "audio" | "document" | "code" | "archive" | "executable",
   "min_size": số byte nguyên hoặc null (vd 5MB = 5242880),
   "max_size": số byte nguyên hoặc null,
   "date_from": "YYYY-MM-DD" hoặc null,
   "date_to": "YYYY-MM-DD" hoặc null,
+  "date_preset": "all" | "today" | "7d" | "30d" | "1y" | "after_today" (dùng "after_today" nếu muốn ngày sửa đổi lớn hơn ngày hiện tại / sau hôm nay),
   "deep_search": true nếu người dùng muốn tìm cả thư mục con/toàn bộ, ngược lại false,
+  "files_only": true nếu người dùng muốn chỉ lọc file / tìm tất cả các file (ẩn thư mục), ngược lại false,
   "explanation": "mô tả ngắn gọn bằng tiếng Việt bộ lọc đã áp dụng"
 }}"#,
         current_date

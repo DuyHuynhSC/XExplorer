@@ -11,6 +11,7 @@ import {
   DownloadCloud,
   Eye,
   EyeOff,
+  FolderGit2,
   FolderKanban,
   GitCompareArrows,
   Grid2x2,
@@ -68,6 +69,7 @@ export const Toolbar: React.FC = () => {
     openUpdater,
     openAiSettings,
     openAiDiff,
+    openFolderDiff,
     showHiddenFiles,
     toggleShowHiddenFiles,
     showGridLines,
@@ -472,7 +474,17 @@ export const Toolbar: React.FC = () => {
 
         <button
           type="button"
-          onClick={openAiDiff}
+          onClick={() => openFolderDiff()}
+          title="So sánh Diff nội dung thư mục giữa 2 Panel (Ctrl+Shift+D)"
+          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
+        >
+          <FolderGit2 className="w-3.5 h-3.5 text-sky-400" />
+          <span className="hidden xl:inline">So sánh Thư mục</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openAiDiff()}
           title="AI So sánh 2 tệp giữa 2 Panel"
           className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
         >
