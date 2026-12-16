@@ -174,6 +174,36 @@ export function useKeyboardShortcuts() {
         } catch (err) {
           store.pushToast('error', String(err));
         }
+      } else if (
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        tab &&
+        tab.selectedPaths.length > 0 &&
+        !store.folderDiffOpen &&
+        !store.diskAnalyzerOpen &&
+        !store.updaterOpen &&
+        !store.aiSettingsOpen &&
+        !store.aiDiffOpen
+      ) {
+        if (e.key >= '1' && e.key <= '9') {
+          const idx = Number(e.key) - 1;
+          const tag = store.tags[idx];
+          if (tag) {
+            e.preventDefault();
+            const added = store.togglePathsTag(tab.selectedPaths, tag.id);
+            store.pushToast(
+              'info',
+              added
+                ? `Đã gắn tag "${tag.name}" cho ${tab.selectedPaths.length} mục`
+                : `Đã gỡ tag "${tag.name}" khỏi ${tab.selectedPaths.length} mục`,
+            );
+          }
+        } else if (e.key === '0') {
+          e.preventDefault();
+          store.clearPathsTags(tab.selectedPaths);
+          store.pushToast('info', `Đã gỡ toàn bộ tag khỏi ${tab.selectedPaths.length} mục`);
+        }
       }
     };
 

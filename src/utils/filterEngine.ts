@@ -3,10 +3,13 @@ import type {
   DeepSearchCriteria,
   FileCategory,
   FileEntry,
+  FileTagMap,
   FilterCriteria,
   SortField,
   SortOrder,
+  TagDefinition,
 } from '../types/explorer';
+import { matchesTagFilter } from './fileTags';
 import { getFileCategory } from './format';
 
 export interface ParsedSmartQuery {
@@ -14,6 +17,7 @@ export interface ParsedSmartQuery {
   extensions: string[];
   excludeExtensions: string[];
   excludeTerms: string[];
+  tagQueries: string[];
   minSize: number | null;
   maxSize: number | null;
   modifiedAfterMs: number | null;
@@ -86,6 +90,7 @@ export function parseSmartQuery(raw: string, now = Date.now()): ParsedSmartQuery
     extensions: [],
     excludeExtensions: [],
     excludeTerms: [],
+    tagQueries: [],
     minSize: null,
     maxSize: null,
     modifiedAfterMs: null,
@@ -207,6 +212,16 @@ export function parseSmartQuery(raw: string, now = Date.now()): ParsedSmartQuery
       continue;
     }
 
+    if (lower.startsWith('tag:')) {
+      const tagTokens = lower
+        .slice(4)
+        .split(/[,;]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      result.tagQueries.push(...tagTokens);
+      continue;
+    }
+
     if (lower === 'is:folder' || lower === 'is:dir') {
       result.isFolderOnly = true;
       continue;
@@ -299,6 +314,8 @@ export function applyLocalFilter(
   entries: FileEntry[],
   criteria: FilterCriteria,
   now = Date.now(),
+  fileTags?: FileTagMap,
+  tags?: TagDefinition[],
 ): FileEntry[] {
   const parsed =
     criteria.mode === 'substring'
@@ -308,6 +325,7 @@ export function applyLocalFilter(
           extensions: [],
           excludeExtensions: [],
           excludeTerms: [],
+          tagQueries: [],
           minSize: null,
           maxSize: null,
           modifiedAfterMs: null,
@@ -374,6 +392,9 @@ export function applyLocalFilter(
     if (maxSize !== null && (entry.is_dir || entry.size > maxSize)) return false;
     if (modAfter !== null && entry.modified_ms < modAfter) return false;
     if (modBefore !== null && entry.modified_ms > modBefore) return false;
+    if (!matchesTagFilter(entry.path, criteria.tagIds, fileTags, parsed.tagQueries, tags)) {
+      return false;
+    }
 
     return matchPattern(entry.name, parsed.textQuery, criteria.mode);
   });
@@ -475,7 +496,8 @@ export function hasActiveFilter(criteria: FilterCriteria): boolean {
     criteria.minSize !== null ||
     criteria.maxSize !== null ||
     criteria.datePreset !== 'all' ||
-    Boolean(criteria.dateFrom || criteria.dateTo)
+    Boolean(criteria.dateFrom || criteria.dateTo) ||
+    (criteria.tagIds?.length ?? 0) > 0
   );
 }
 

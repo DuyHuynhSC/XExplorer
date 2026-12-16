@@ -35,6 +35,7 @@ mod win_menu {
     const ID_XEXPLORER_OPEN_NEW_TAB: u32 = 0x8001;
     const ID_XEXPLORER_OPEN_SPLIT: u32 = 0x8002;
     const ID_XEXPLORER_QUICK_PREVIEW: u32 = 0x8003;
+    const ID_XEXPLORER_ASSIGN_TAG: u32 = 0x8004;
 
     struct MenuHookState {
         cm2: Option<IContextMenu2>,
@@ -153,25 +154,29 @@ mod win_menu {
     }
 
     unsafe fn insert_xexplorer_items(hmenu: HMENU, paths: &[String], is_background: bool) {
-        if is_background || paths.len() != 1 {
+        if is_background || paths.is_empty() {
             return;
         }
-        let p = Path::new(&paths[0]);
         let mut pos = 0u32;
-        if p.is_dir() {
-            let t1 = to_wide("Open in New Tab");
-            let t2 = to_wide("Open in Split Pane");
-            let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, ID_XEXPLORER_OPEN_NEW_TAB as usize, PCWSTR(t1.as_ptr()));
-            pos += 1;
-            let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, ID_XEXPLORER_OPEN_SPLIT as usize, PCWSTR(t2.as_ptr()));
-            pos += 1;
-            let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
-        } else {
-            let t1 = to_wide("Quick Preview");
-            let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, ID_XEXPLORER_QUICK_PREVIEW as usize, PCWSTR(t1.as_ptr()));
-            pos += 1;
-            let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
+        if paths.len() == 1 {
+            let p = Path::new(&paths[0]);
+            if p.is_dir() {
+                let t1 = to_wide("Open in New Tab");
+                let t2 = to_wide("Open in Split Pane");
+                let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, ID_XEXPLORER_OPEN_NEW_TAB as usize, PCWSTR(t1.as_ptr()));
+                pos += 1;
+                let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, ID_XEXPLORER_OPEN_SPLIT as usize, PCWSTR(t2.as_ptr()));
+                pos += 1;
+            } else {
+                let t1 = to_wide("Quick Preview");
+                let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, ID_XEXPLORER_QUICK_PREVIEW as usize, PCWSTR(t1.as_ptr()));
+                pos += 1;
+            }
         }
+        let t_tag = to_wide("Gắn Tag màu... (1-9)");
+        let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, ID_XEXPLORER_ASSIGN_TAG as usize, PCWSTR(t_tag.as_ptr()));
+        pos += 1;
+        let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
     }
 
     pub unsafe fn run_context_menu(
@@ -317,6 +322,10 @@ mod win_menu {
             } else if cmd_id == ID_XEXPLORER_QUICK_PREVIEW {
                 ContextMenuResult::QuickPreview {
                     path: paths[0].clone(),
+                }
+            } else if cmd_id == ID_XEXPLORER_ASSIGN_TAG {
+                ContextMenuResult::AssignTag {
+                    paths: paths.clone(),
                 }
             } else if (ID_CMD_FIRST..=ID_CMD_LAST).contains(&cmd_id) {
                 let offset = (cmd_id - ID_CMD_FIRST) as usize;

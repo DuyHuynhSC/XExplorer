@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FileEntry, FilterCriteria } from '../types/explorer';
+import { DEFAULT_TAGS, toggleTagOnPaths } from './fileTags';
 import {
   applyLocalFilter,
   parseSizeLiteral,
@@ -230,5 +231,33 @@ describe('filterEngine', () => {
         (e) => e.name,
       ),
     ).toEqual(['today_earlier.txt', 'today_later.txt', 'tomorrow.txt']);
+  });
+
+  it('lọc theo tagIds và Smart Query tag:<name> kết hợp filesOnly', () => {
+    const entries: FileEntry[] = [
+      makeEntry({ name: 'folder_tagged', path: 'C:\\test\\folder_tagged', is_dir: true, extension: '' }),
+      makeEntry({ name: 'doc1.pdf', path: 'C:\\test\\doc1.pdf', extension: 'pdf' }),
+      makeEntry({ name: 'doc2.pdf', path: 'C:\\test\\doc2.pdf', extension: 'pdf' }),
+    ];
+
+    let fileTags = toggleTagOnPaths({}, ['C:\\test\\folder_tagged', 'C:\\test\\doc1.pdf'], 'tag-important').next;
+    fileTags = toggleTagOnPaths(fileTags, ['C:\\test\\doc2.pdf'], 'tag-work').next;
+
+    const byTagId: FilterCriteria = {
+      ...DEFAULT_FILTER,
+      tagIds: ['tag-important'],
+      filesOnly: true,
+    };
+    expect(
+      applyLocalFilter(entries, byTagId, Date.now(), fileTags, DEFAULT_TAGS).map((e) => e.name),
+    ).toEqual(['doc1.pdf']);
+
+    const bySmartTag: FilterCriteria = {
+      ...DEFAULT_FILTER,
+      query: 'tag:công',
+    };
+    expect(
+      applyLocalFilter(entries, bySmartTag, Date.now(), fileTags, DEFAULT_TAGS).map((e) => e.name),
+    ).toEqual(['doc2.pdf']);
   });
 });

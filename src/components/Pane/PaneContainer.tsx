@@ -2,7 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { FileEntry, PaneNode } from '../../types/explorer';
-import { applyLocalFilter, sortEntries, toDeepSearchCriteria } from '../../utils/filterEngine';
+import { matchesTagFilter } from '../../utils/fileTags';
+import {
+  applyLocalFilter,
+  parseSmartQuery,
+  sortEntries,
+  toDeepSearchCriteria,
+} from '../../utils/filterEngine';
 import { formatBytes } from '../../utils/format';
 import { genId } from '../../utils/layoutTree';
 import { AddressBar } from './AddressBar';
@@ -21,6 +27,8 @@ export const PaneContainer: React.FC<PaneContainerProps> = ({ pane }) => {
     updateTabFilter,
     refreshSignals,
     showHiddenFiles,
+    tags,
+    fileTags,
   } = useExplorerStore();
 
   const activeTab = pane.tabs.find((t) => t.id === pane.activeTabId) || pane.tabs[0];
@@ -239,12 +247,29 @@ export const PaneContainer: React.FC<PaneContainerProps> = ({ pane }) => {
 
   const displayedEntries = useMemo(() => {
     if (!tabFilter) return [];
-    const base = tabFilter.deepSearch
-      ? deepEntries
-      : applyLocalFilter(rawEntries, {
+    let base: FileEntry[];
+    if (tabFilter.deepSearch) {
+      const parsedTagQueries =
+        tabFilter.mode === 'substring' ? parseSmartQuery(tabFilter.query).tagQueries : [];
+      const hasTagCond =
+        (tabFilter.tagIds?.length ?? 0) > 0 || parsedTagQueries.length > 0;
+      base = hasTagCond
+        ? deepEntries.filter((entry) =>
+            matchesTagFilter(entry.path, tabFilter.tagIds, fileTags, parsedTagQueries, tags),
+          )
+        : deepEntries;
+    } else {
+      base = applyLocalFilter(
+        rawEntries,
+        {
           ...tabFilter,
           includeHidden: effectiveIncludeHidden,
-        });
+        },
+        Date.now(),
+        fileTags,
+        tags,
+      );
+    }
     const enriched = sortSizesForMemo
       ? base.map((entry) =>
           entry.is_dir && sortSizesForMemo[entry.path] !== undefined
@@ -261,6 +286,8 @@ export const PaneContainer: React.FC<PaneContainerProps> = ({ pane }) => {
     tabSortOrder,
     effectiveIncludeHidden,
     sortSizesForMemo,
+    fileTags,
+    tags,
   ]);
 
   const selectedSize = useMemo(() => {

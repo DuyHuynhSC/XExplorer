@@ -19,6 +19,7 @@ export const DEFAULT_FILTER: FilterCriteria = {
   datePreset: 'all',
   dateFrom: null,
   dateTo: null,
+  tagIds: [],
   includeHidden: false,
   includeSystem: false,
 };

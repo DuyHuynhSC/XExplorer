@@ -1,15 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BookmarkPlus,
+  Check,
   FileText,
   Filter,
   FolderSearch,
   History,
   Loader2,
+  Pencil,
+  Plus,
   Search,
   SlidersHorizontal,
   Sparkles,
   Square,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -21,6 +25,7 @@ import type {
   FilterCriteria,
   FilterMode,
 } from '../../types/explorer';
+import { TAG_COLOR_PALETTE } from '../../utils/fileTags';
 import { CATEGORY_LABELS, hasActiveFilter } from '../../utils/filterEngine';
 import { normalizeFilterKey } from '../../utils/filterHistory';
 import { formatBytes, formatDateTime } from '../../utils/format';
@@ -74,6 +79,10 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     recordFilterHistory,
     deleteFilterHistoryItem,
     clearFilterHistory,
+    tags,
+    addTag,
+    updateTag,
+    deleteTag,
     pushToast,
     aiConfig,
     openAiSettings,
@@ -82,6 +91,12 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   const [advOpen, setAdvOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const [manageTagsMode, setManageTagsMode] = useState(false);
+  const [newTagName, setNewTagName] = useState('');
+  const [newTagColor, setNewTagColor] = useState(TAG_COLOR_PALETTE[0]);
+  const [editingTagId, setEditingTagId] = useState<string | null>(null);
+  const [editingTagName, setEditingTagName] = useState('');
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -210,6 +225,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               setAdvOpen(false);
               setPresetsOpen(false);
               setHistoryOpen(false);
+              setTagsOpen(false);
             }}
             title="Lọc file bằng ngôn ngữ tự nhiên (Local AI)"
             className={`h-7 px-2 rounded text-[0.6875rem] font-medium border flex items-center gap-1 cursor-pointer transition-colors ${
@@ -336,6 +352,230 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <span className="hidden sm:inline">Chỉ file</span>
         </button>
 
+        {/* Tag Color Filter & Manager */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setTagsOpen((v) => !v);
+              setAdvOpen(false);
+              setPresetsOpen(false);
+              setHistoryOpen(false);
+              setAiOpen(false);
+            }}
+            title="Lọc & Quản lý Tag màu (kiểu Thunderbird)"
+            className={`h-7 px-2 rounded text-[0.6875rem] font-medium border flex items-center gap-1 cursor-pointer transition-colors ${
+              tagsOpen || (criteria.tagIds?.length ?? 0) > 0
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Tag className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Tag</span>
+            {(criteria.tagIds?.length ?? 0) > 0 && (
+              <span className="px-1 rounded-full bg-[var(--accent)] text-slate-950 text-[0.625rem] font-bold leading-tight">
+                {criteria.tagIds!.length}
+              </span>
+            )}
+          </button>
+
+          {tagsOpen && (
+            <div
+              className="absolute right-0 top-full mt-1 w-72 rounded-lg border shadow-xl z-50 p-2.5 text-xs space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[0.6875rem] font-semibold text-[var(--text-secondary)]">
+                  {manageTagsMode ? 'Quản lý Tag màu' : 'Lọc theo Tag màu'}
+                </span>
+                <div className="flex items-center gap-2">
+                  {!manageTagsMode && (criteria.tagIds?.length ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateFilter({ tagIds: [] })}
+                      className="text-[0.6875rem] text-[var(--destructive)] hover:underline cursor-pointer"
+                    >
+                      Bỏ chọn
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManageTagsMode((v) => !v);
+                      setEditingTagId(null);
+                    }}
+                    className="text-[0.6875rem] text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    {manageTagsMode ? 'Xong' : 'Quản lý'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1 max-h-52 overflow-y-auto">
+                {tags.map((tag, idx) => {
+                  const selected = criteria.tagIds?.includes(tag.id) ?? false;
+                  const isEditing = editingTagId === tag.id;
+
+                  if (manageTagsMode) {
+                    return (
+                      <div
+                        key={tag.id}
+                        className="flex items-center gap-1.5 px-1.5 py-1 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                      >
+                        <input
+                          type="color"
+                          value={tag.color}
+                          onChange={(e) => updateTag(tag.id, { color: e.target.value })}
+                          title="Đổi màu Tag"
+                          className="w-4 h-4 rounded cursor-pointer bg-transparent border-0 p-0 shrink-0"
+                        />
+                        {isEditing ? (
+                          <input
+                            autoFocus
+                            type="text"
+                            value={editingTagName}
+                            onChange={(e) => setEditingTagName(e.target.value)}
+                            onBlur={() => {
+                              if (editingTagName.trim()) {
+                                updateTag(tag.id, { name: editingTagName.trim() });
+                              }
+                              setEditingTagId(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                if (editingTagName.trim()) {
+                                  updateTag(tag.id, { name: editingTagName.trim() });
+                                }
+                                setEditingTagId(null);
+                              }
+                              if (e.key === 'Escape') setEditingTagId(null);
+                            }}
+                            className="flex-1 min-w-0 px-1 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--accent)] text-[var(--text-primary)] focus:outline-none"
+                          />
+                        ) : (
+                          <span className="flex-1 truncate font-medium text-[var(--text-primary)]">
+                            {tag.name}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          title="Sửa tên Tag"
+                          onClick={() => {
+                            setEditingTagId(tag.id);
+                            setEditingTagName(tag.name);
+                          }}
+                          className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Xóa Tag"
+                          onClick={() => {
+                            deleteTag(tag.id);
+                            if (selected) {
+                              onUpdateFilter({
+                                tagIds: (criteria.tagIds ?? []).filter((id) => id !== tag.id),
+                              });
+                            }
+                          }}
+                          className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--destructive)] cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      onClick={() => {
+                        const current = criteria.tagIds ?? [];
+                        const next = selected
+                          ? current.filter((id) => id !== tag.id)
+                          : [...current, tag.id];
+                        onUpdateFilter({ tagIds: next });
+                      }}
+                      className={`w-full flex items-center justify-between px-2 py-1.5 rounded border cursor-pointer transition-colors ${
+                        selected
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-app)] border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: tag.color }}
+                        />
+                        <span className="truncate font-medium">{tag.name}</span>
+                      </span>
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {idx < 9 && (
+                          <span className="text-[0.625rem] font-mono-tabular text-[var(--text-muted)]">
+                            #{idx + 1}
+                          </span>
+                        )}
+                        {selected && <Check className="w-3.5 h-3.5 text-[var(--accent)]" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {manageTagsMode && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newTagName.trim()) return;
+                    const created = addTag(newTagName.trim(), newTagColor);
+                    if (created) {
+                      setNewTagName('');
+                      pushToast('success', `Đã thêm tag "${created.name}"`);
+                    }
+                  }}
+                  className="pt-1.5 border-t border-[var(--border-subtle)] space-y-1.5"
+                >
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {TAG_COLOR_PALETTE.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setNewTagColor(c)}
+                        className={`w-4 h-4 rounded-full cursor-pointer ${
+                          newTagColor === c ? 'ring-2 ring-offset-1 ring-[var(--text-primary)]' : ''
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex gap-1">
+                    <input
+                      type="text"
+                      value={newTagName}
+                      onChange={(e) => setNewTagName(e.target.value)}
+                      placeholder="Tên tag mới..."
+                      className="flex-1 min-w-0 px-2 py-1 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!newTagName.trim()}
+                      title="Thêm Tag"
+                      className="px-2 py-1 rounded bg-[var(--accent)] text-slate-950 font-medium cursor-pointer disabled:opacity-40"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* Advanced Filter Popover Trigger */}
         <div className="relative">
           <button
@@ -344,6 +584,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               setAdvOpen((v) => !v);
               setPresetsOpen(false);
               setHistoryOpen(false);
+              setTagsOpen(false);
               setAiOpen(false);
             }}
             title="Bộ lọc nâng cao"
@@ -500,6 +741,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               setHistoryOpen((v) => !v);
               setPresetsOpen(false);
               setAdvOpen(false);
+              setTagsOpen(false);
               setAiOpen(false);
             }}
             title="Lịch sử lọc trước đó"
@@ -598,6 +840,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               setPresetsOpen((v) => !v);
               setAdvOpen(false);
               setHistoryOpen(false);
+              setTagsOpen(false);
               setAiOpen(false);
             }}
             title="Bộ lọc đã lưu (Filter Presets)"
@@ -689,9 +932,42 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         criteria.maxSize !== null ||
         criteria.datePreset !== 'all' ||
         Boolean(criteria.dateFrom || criteria.dateTo) ||
+        (criteria.tagIds?.length ?? 0) > 0 ||
         Boolean(criteria.filesOnly) ||
         criteria.deepSearch) && (
         <div className="flex flex-wrap items-center gap-1 text-[0.6875rem]">
+          {criteria.tagIds?.map((tagId) => {
+            const tag = tags.find((t) => t.id === tagId);
+            if (!tag) return null;
+            return (
+              <span
+                key={tag.id}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-medium"
+                style={{
+                  backgroundColor: `${tag.color}20`,
+                  borderColor: `${tag.color}66`,
+                  color: tag.color,
+                }}
+              >
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: tag.color }}
+                />
+                {tag.name}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateFilter({
+                      tagIds: (criteria.tagIds ?? []).filter((id) => id !== tag.id),
+                    })
+                  }
+                  className="cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            );
+          })}
           {criteria.filesOnly && (
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
               Chỉ file

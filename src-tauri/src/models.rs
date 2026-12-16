@@ -92,6 +92,7 @@ pub enum ContextMenuResult {
     OpenInSplitPane { path: String },
     Rename { path: String },
     QuickPreview { path: String },
+    AssignTag { paths: Vec<String> },
     FallbackNeeded,
 }
 

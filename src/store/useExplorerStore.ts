@@ -7,6 +7,7 @@ import type {
   ClipboardState,
   ColumnWidths,
   FileOpProgress,
+  FileTagMap,
   FilterCriteria,
   FilterHistoryItem,
   FilterPreset,
@@ -16,6 +17,7 @@ import type {
   PaneNode,
   SplitDirection,
   TabState,
+  TagDefinition,
   ToastItem,
   WorkspaceConfig,
 } from '../types/explorer';
@@ -26,6 +28,13 @@ import {
   togglePinDiffHistory,
   upsertDiffHistory,
 } from '../utils/diffHistory';
+import {
+  clearTagsOnPaths,
+  DEFAULT_TAGS,
+  remapTaggedPath,
+  removeTagDefinitionFromMap,
+  toggleTagOnPaths,
+} from '../utils/fileTags';
 import {
   clearFilterHistory as clearFilterHistoryList,
   removeFilterHistoryItem,
@@ -139,6 +148,8 @@ interface ExplorerStore {
   activeWorkspaceId: string | null;
   filterPresets: FilterPreset[];
   filterHistory: FilterHistoryItem[];
+  tags: TagDefinition[];
+  fileTags: FileTagMap;
   previewVisible: boolean;
   previewWidth: number;
   sidebarVisible: boolean;
@@ -218,6 +229,13 @@ interface ExplorerStore {
   recordFilterHistory: (criteria: FilterCriteria, aiPrompt?: string) => void;
   deleteFilterHistoryItem: (id: string) => void;
   clearFilterHistory: () => void;
+
+  addTag: (name: string, color: string) => TagDefinition | null;
+  updateTag: (id: string, patch: { name?: string; color?: string }) => void;
+  deleteTag: (id: string) => void;
+  togglePathsTag: (paths: string[], tagId: string) => boolean;
+  clearPathsTags: (paths: string[]) => void;
+  remapFileTagPath: (oldPath: string, newPath: string) => void;
 
   saveWorkspace: (name: string) => void;
   loadWorkspace: (id: string) => void;
@@ -308,6 +326,8 @@ export const useExplorerStore = create<ExplorerStore>()(
     activeWorkspaceId: null,
     filterPresets: DEFAULT_PRESETS,
     filterHistory: [],
+    tags: DEFAULT_TAGS,
+    fileTags: {},
     previewVisible: true,
     previewWidth: 340,
     sidebarVisible: true,
@@ -345,6 +365,8 @@ export const useExplorerStore = create<ExplorerStore>()(
             wsRaw,
             presetsRaw,
             filterHistoryRaw,
+            tagsRaw,
+            fileTagsRaw,
             aiRaw,
             profilesRaw,
             diffHistoryRaw,
@@ -354,6 +376,8 @@ export const useExplorerStore = create<ExplorerStore>()(
             tauriApi.loadAppData('workspaces'),
             tauriApi.loadAppData('filter_presets'),
             tauriApi.loadAppData('filter_history'),
+            tauriApi.loadAppData('tags'),
+            tauriApi.loadAppData('file_tags'),
             tauriApi.loadAppData('ai_config'),
             tauriApi.loadAppData('ai_profiles'),
             tauriApi.loadAppData('diff_history'),
@@ -412,6 +436,26 @@ export const useExplorerStore = create<ExplorerStore>()(
                 const parsed = JSON.parse(filterHistoryRaw) as FilterHistoryItem[];
                 if (Array.isArray(parsed)) {
                   s.filterHistory = parsed;
+                }
+              } catch {
+                // Ignore
+              }
+            }
+            if (tagsRaw) {
+              try {
+                const parsed = JSON.parse(tagsRaw) as TagDefinition[];
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                  s.tags = parsed;
+                }
+              } catch {
+                // Ignore
+              }
+            }
+            if (fileTagsRaw) {
+              try {
+                const parsed = JSON.parse(fileTagsRaw) as FileTagMap;
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  s.fileTags = parsed;
                 }
               } catch {
                 // Ignore
@@ -902,7 +946,7 @@ export const useExplorerStore = create<ExplorerStore>()(
 
     recordFilterHistory: (criteria, aiPrompt) => {
       const prev = get().filterHistory;
-      const next = upsertFilterHistory(prev, criteria, { aiPrompt });
+      const next = upsertFilterHistory(prev, criteria, { aiPrompt, tags: get().tags });
       if (next === prev) return;
       set((s) => {
         s.filterHistory = next;
@@ -933,6 +977,83 @@ export const useExplorerStore = create<ExplorerStore>()(
         tauriApi
           .saveAppData('filter_history', JSON.stringify(get().filterHistory))
           .catch(() => {});
+      }
+    },
+
+    addTag: (name, color) => {
+      const trimmed = name.trim();
+      if (!trimmed) return null;
+      const newTag: TagDefinition = {
+        id: genId('tag'),
+        name: trimmed,
+        color,
+      };
+      set((s) => {
+        s.tags.push(newTag);
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('tags', JSON.stringify(get().tags)).catch(() => {});
+      }
+      return newTag;
+    },
+
+    updateTag: (id, patch) => {
+      set((s) => {
+        const target = s.tags.find((t) => t.id === id);
+        if (!target) return;
+        if (patch.name !== undefined && patch.name.trim()) {
+          target.name = patch.name.trim();
+        }
+        if (patch.color !== undefined) {
+          target.color = patch.color;
+        }
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('tags', JSON.stringify(get().tags)).catch(() => {});
+      }
+    },
+
+    deleteTag: (id) => {
+      set((s) => {
+        s.tags = s.tags.filter((t) => t.id !== id);
+        s.fileTags = removeTagDefinitionFromMap(s.fileTags, id);
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('tags', JSON.stringify(get().tags)).catch(() => {});
+        tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
+      }
+    },
+
+    togglePathsTag: (paths, tagId) => {
+      const { next, added } = toggleTagOnPaths(get().fileTags, paths, tagId);
+      set((s) => {
+        s.fileTags = next;
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
+      }
+      return added;
+    },
+
+    clearPathsTags: (paths) => {
+      const next = clearTagsOnPaths(get().fileTags, paths);
+      if (next === get().fileTags) return;
+      set((s) => {
+        s.fileTags = next;
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
+      }
+    },
+
+    remapFileTagPath: (oldPath, newPath) => {
+      const next = remapTaggedPath(get().fileTags, oldPath, newPath);
+      if (next === get().fileTags) return;
+      set((s) => {
+        s.fileTags = next;
+      });
+      if (isTauri()) {
+        tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
       }
     },
 
@@ -1293,6 +1414,11 @@ export const useExplorerStore = create<ExplorerStore>()(
           );
         } else {
           await tauriApi.moveItems(validSources, destDir, overwrite);
+          const normDest = destDir.replace(/[\\/]+$/, '');
+          for (const srcPath of validSources) {
+            const dstPath = `${normDest}\\${getBaseName(srcPath)}`;
+            get().remapFileTagPath(srcPath, dstPath);
+          }
           get().setSelectedPaths(drag.sourcePaneId, drag.sourceTabId, []);
           get().pushToast(
             'success',

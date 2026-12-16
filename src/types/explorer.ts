@@ -56,6 +56,14 @@ export type FileCategory =
 
 export type DatePreset = 'all' | 'today' | '7d' | '30d' | '1y' | 'after_today';
 
+export interface TagDefinition {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export type FileTagMap = Record<string, string[]>;
+
 export interface FilterCriteria {
   query: string;
   mode: FilterMode;
@@ -67,6 +75,7 @@ export interface FilterCriteria {
   datePreset: DatePreset;
   dateFrom?: string | null;
   dateTo?: string | null;
+  tagIds?: string[];
   includeHidden: boolean;
   includeSystem: boolean;
 }
@@ -182,6 +191,7 @@ export type ContextMenuResult =
   | { type: 'OpenInSplitPane'; path: string }
   | { type: 'Rename'; path: string }
   | { type: 'QuickPreview'; path: string }
+  | { type: 'AssignTag'; paths: string[] }
   | { type: 'FallbackNeeded' };
 
 export interface ToastItem {

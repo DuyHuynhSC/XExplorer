@@ -52,6 +52,9 @@ export const Sidebar: React.FC = () => {
     openDiskAnalyzer,
     draggingFiles,
     performFileDrop,
+    tags,
+    fileTags,
+    updateTabFilter,
   } = useExplorerStore();
 
   const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
@@ -249,6 +252,56 @@ export const Sidebar: React.FC = () => {
           })}
         </div>
       </div>
+
+      {/* Tags màu */}
+      {tags.length > 0 && (
+        <div>
+          <div className="px-2 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Tags màu
+          </div>
+          <div className="space-y-0.5">
+            {tags.map((tag) => {
+              const isFiltering = activeTab?.filter.tagIds?.includes(tag.id) ?? false;
+              const count = Object.values(fileTags).filter((ids) =>
+                ids.includes(tag.id),
+              ).length;
+              return (
+                <button
+                  key={tag.id}
+                  type="button"
+                  onClick={() => {
+                    if (!activePane || !activeTab) return;
+                    const current = activeTab.filter.tagIds ?? [];
+                    const next = isFiltering
+                      ? current.filter((id) => id !== tag.id)
+                      : [...current, tag.id];
+                    updateTabFilter(activePane.id, activeTab.id, { tagIds: next });
+                  }}
+                  title={`Lọc theo tag "${tag.name}"`}
+                  className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded text-xs cursor-pointer transition-colors duration-150 ${
+                    isFiltering
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: tag.color }}
+                    />
+                    <span className="truncate">{tag.name}</span>
+                  </span>
+                  {count > 0 && (
+                    <span className="text-[0.625rem] font-mono-tabular text-[var(--text-muted)]">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Workspaces */}
       {workspaces.length > 0 && (

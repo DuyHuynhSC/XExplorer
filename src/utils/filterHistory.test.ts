@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FilterCriteria } from '../types/explorer';
+import { DEFAULT_TAGS } from './fileTags';
 import {
   clearFilterHistory,
   formatFilterSummary,
@@ -63,5 +64,16 @@ describe('filterHistory', () => {
     expect(summary).toContain('ext:pdf');
     expect(summary).toContain('Chỉ file');
     expect(summary).toContain('Sau hôm nay');
+  });
+
+  it('lưu và deduplicate lịch sử lọc có tagIds', () => {
+    const c1: FilterCriteria = { ...DEFAULT_FILTER, tagIds: ['tag-work', 'tag-important'] };
+    const c2: FilterCriteria = { ...DEFAULT_FILTER, tagIds: ['tag-important', 'tag-work'] };
+
+    let list = upsertFilterHistory([], c1, { now: 100, tags: DEFAULT_TAGS });
+    list = upsertFilterHistory(list, c2, { now: 200, tags: DEFAULT_TAGS });
+    expect(list.length).toBe(1);
+    expect(list[0].useCount).toBe(2);
+    expect(list[0].summary).toContain('Tag:');
   });
 });

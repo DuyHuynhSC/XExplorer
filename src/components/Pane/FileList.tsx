@@ -10,6 +10,7 @@ import {
   Folder,
   Image,
   Music,
+  Tag,
   Terminal,
   Video,
 } from 'lucide-react';
@@ -22,8 +23,10 @@ import type {
   SortField,
   TabState,
 } from '../../types/explorer';
+import { getTagsForPath, resolveTagDefinitions } from '../../utils/fileTags';
 import { formatBytes, formatDateTime, getBaseName, getFileCategory } from '../../utils/format';
 import { FileContextMenu } from './FileContextMenu';
+import { TagPickerPopover } from './TagPickerPopover';
 
 interface FileListProps {
   paneId: string;
@@ -222,6 +225,9 @@ export const FileList: React.FC<FileListProps> = ({
     draggingFiles,
     setDraggingFiles,
     performFileDrop,
+    tags,
+    fileTags,
+    remapFileTagPath,
   } = useExplorerStore();
 
   const gridTemplateColumns = `minmax(160px, 1fr) ${columnWidths.extension}px ${columnWidths.size}px ${columnWidths.modified}px ${columnWidths.attrs}px`;
@@ -252,6 +258,11 @@ export const FileList: React.FC<FileListProps> = ({
   const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
   const [dragCopyMode, setDragCopyMode] = useState(false);
   const [fallbackMenu, setFallbackMenu] = useState<{
+    x: number;
+    y: number;
+    paths: string[];
+  } | null>(null);
+  const [tagPicker, setTagPicker] = useState<{
     x: number;
     y: number;
     paths: string[];
@@ -350,6 +361,9 @@ export const FileList: React.FC<FileListProps> = ({
         setSelectedPaths(paneId, tab.id, [res.path]);
         setPreviewVisible(true);
         break;
+      case 'AssignTag':
+        setTagPicker({ x: e.clientX, y: e.clientY, paths: res.paths });
+        break;
       case 'HandledByShell':
         setTimeout(onRefresh, 120);
         break;
@@ -402,6 +416,7 @@ export const FileList: React.FC<FileListProps> = ({
     if (!trimmed || trimmed === entry.name || !isTauri()) return;
     try {
       const newPath = await tauriApi.renameItem(entry.path, trimmed);
+      remapFileTagPath(entry.path, newPath);
       setSelectedPaths(paneId, tab.id, [newPath]);
       onRefresh();
     } catch (err) {
@@ -600,6 +615,11 @@ export const FileList: React.FC<FileListProps> = ({
               const isBeingDragged = Boolean(
                 draggingFiles?.paths.includes(entry.path),
               );
+              const itemTags = resolveTagDefinitions(
+                getTagsForPath(fileTags, entry.path),
+                tags,
+              );
+              const primaryTag = itemTags[0];
 
               return (
                 <div
@@ -634,8 +654,16 @@ export const FileList: React.FC<FileListProps> = ({
                     width: '100%',
                     height: `${vRow.size}px`,
                     transform: `translateY(${vRow.start}px)`,
+                    ...(primaryTag && !isDropFolder
+                      ? {
+                          boxShadow: `inset 3px 0 0 ${primaryTag.color}`,
+                          backgroundColor: isSelected
+                            ? `${primaryTag.color}28`
+                            : `${primaryTag.color}14`,
+                        }
+                      : {}),
                   }}
-                  className={`grid items-center px-2 text-xs cursor-pointer transition-colors duration-75 ${
+                  className={`group grid items-center px-2 text-xs cursor-pointer transition-colors duration-75 ${
                     showGridLines ? 'border-b border-[var(--border-subtle)]/60' : ''
                   } ${
                     isDropFolder
@@ -666,22 +694,71 @@ export const FileList: React.FC<FileListProps> = ({
                         className="flex-1 min-w-0 px-1 py-0.5 text-xs rounded bg-[var(--bg-app)] border border-[var(--accent)] text-[var(--text-primary)] focus:outline-none"
                       />
                     ) : (
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate" title={entry.path}>
-                          {entry.name}
+                      <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`truncate ${primaryTag ? 'font-medium' : ''}`}
+                            style={primaryTag ? { color: primaryTag.color } : undefined}
+                            title={entry.path}
+                          >
+                            {entry.name}
+                          </div>
+                          {showRelativePath &&
+                            (() => {
+                              const relDir = getRelativeParentDir(entry.path, tab.path);
+                              return relDir ? (
+                                <div
+                                  className="truncate text-[0.625rem] font-mono-tabular text-[var(--text-muted)] leading-tight"
+                                  title={relDir}
+                                >
+                                  {relDir}
+                                </div>
+                              ) : null;
+                            })()}
                         </div>
-                        {showRelativePath &&
-                          (() => {
-                            const relDir = getRelativeParentDir(entry.path, tab.path);
-                            return relDir ? (
-                              <div
-                                className="truncate text-[0.625rem] font-mono-tabular text-[var(--text-muted)] leading-tight"
-                                title={relDir}
+                        {itemTags.length > 0 && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            {itemTags.slice(0, 3).map((t) => (
+                              <span
+                                key={t.id}
+                                title={t.name}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[0.625rem] font-medium border"
+                                style={{
+                                  backgroundColor: `${t.color}20`,
+                                  borderColor: `${t.color}55`,
+                                  color: t.color,
+                                }}
                               >
-                                {relDir}
-                              </div>
-                            ) : null;
-                          })()}
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full"
+                                  style={{ backgroundColor: t.color }}
+                                />
+                                <span className="hidden xl:inline max-w-16 truncate">
+                                  {t.name}
+                                </span>
+                              </span>
+                            ))}
+                            {itemTags.length > 3 && (
+                              <span className="text-[0.625rem] text-[var(--text-muted)]">
+                                +{itemTags.length - 3}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          title="Gắn Tag màu (1-9)"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const targetPaths = selectedSet.has(entry.path)
+                              ? tab.selectedPaths
+                              : [entry.path];
+                            setTagPicker({ x: e.clientX, y: e.clientY, paths: targetPaths });
+                          }}
+                          className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--bg-muted)] text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer shrink-0 transition-opacity"
+                        >
+                          <Tag className="w-3 h-3" />
+                        </button>
                       </div>
                     )}
                   </div>
@@ -731,6 +808,11 @@ export const FileList: React.FC<FileListProps> = ({
               const isBeingDragged = Boolean(
                 draggingFiles?.paths.includes(entry.path),
               );
+              const itemTags = resolveTagDefinitions(
+                getTagsForPath(fileTags, entry.path),
+                tags,
+              );
+              const primaryTag = itemTags[0];
               return (
                 <div
                   key={entry.path}
@@ -757,6 +839,14 @@ export const FileList: React.FC<FileListProps> = ({
                   onDoubleClick={() => handleOpenEntry(entry)}
                   onContextMenu={(e) => handleItemContextMenu(entry, e)}
                   title={entry.path}
+                  style={
+                    primaryTag && !isDropFolder
+                      ? {
+                          backgroundColor: isSelected ? `${primaryTag.color}28` : `${primaryTag.color}14`,
+                          borderColor: isSelected ? primaryTag.color : `${primaryTag.color}40`,
+                        }
+                      : undefined
+                  }
                   className={`flex flex-col items-center p-2 rounded-md border text-center cursor-pointer transition-colors ${
                     isDropFolder
                       ? 'bg-[var(--accent-cta-soft)] border-[var(--accent-cta)] ring-1 ring-[var(--accent-cta)]'
@@ -766,7 +856,24 @@ export const FileList: React.FC<FileListProps> = ({
                   } ${isBeingDragged ? 'opacity-45' : ''}`}
                 >
                   {renderFileIcon(entry, 'w-8 h-8 mb-1.5')}
-                  <span className="w-full text-xs truncate">{entry.name}</span>
+                  <span
+                    className={`w-full text-xs truncate ${primaryTag ? 'font-medium' : ''}`}
+                    style={primaryTag ? { color: primaryTag.color } : undefined}
+                  >
+                    {entry.name}
+                  </span>
+                  {itemTags.length > 0 && (
+                    <div className="flex items-center justify-center gap-1 mt-0.5">
+                      {itemTags.slice(0, 4).map((t) => (
+                        <span
+                          key={t.id}
+                          title={t.name}
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: t.color }}
+                        />
+                      ))}
+                    </div>
+                  )}
                   {showRelativePath &&
                     (() => {
                       const relDir = getRelativeParentDir(entry.path, tab.path);
@@ -811,6 +918,18 @@ export const FileList: React.FC<FileListProps> = ({
           paths={fallbackMenu.paths}
           onClose={() => setFallbackMenu(null)}
           onRefresh={onRefresh}
+          onAssignTag={(paths) =>
+            setTagPicker({ x: fallbackMenu.x, y: fallbackMenu.y, paths })
+          }
+        />
+      )}
+
+      {tagPicker && (
+        <TagPickerPopover
+          x={tagPicker.x}
+          y={tagPicker.y}
+          paths={tagPicker.paths}
+          onClose={() => setTagPicker(null)}
         />
       )}
     </div>

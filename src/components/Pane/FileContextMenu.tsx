@@ -4,6 +4,7 @@ import {
   FolderOpen,
   Info,
   Scissors,
+  Tag,
   Trash2,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
@@ -15,6 +16,7 @@ interface FileContextMenuProps {
   paths: string[];
   onClose: () => void;
   onRefresh: () => void;
+  onAssignTag?: (paths: string[]) => void;
 }
 
 /**
@@ -27,6 +29,7 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
   paths,
   onClose,
   onRefresh,
+  onAssignTag,
 }) => {
   const { setClipboard, pushToast } = useExplorerStore();
 
@@ -86,6 +89,19 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
           >
             <FolderOpen className="w-3.5 h-3.5" />
             Mở vị trí trong Explorer
+          </button>
+        )}
+        {onAssignTag && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onAssignTag(paths);
+            }}
+            className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer text-[var(--accent)]"
+          >
+            <Tag className="w-3.5 h-3.5" />
+            Gắn Tag màu... (1-9)
           </button>
         )}
         <button
