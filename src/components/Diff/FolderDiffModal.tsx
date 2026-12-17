@@ -25,6 +25,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   X,
@@ -49,6 +50,7 @@ import {
 import { formatBytes, formatDateTime } from '../../utils/format';
 import { renderFileIcon } from '../Pane/FileList';
 import { FileDiffViewer } from './FileDiffViewer';
+import { FolderDiffAiDrawer, type AiFileTarget } from './FolderDiffAiDrawer';
 
 const IGNORE_PRESETS: Array<{ label: string; patterns: string[] }> = [
   {
@@ -133,7 +135,6 @@ export const FolderDiffModal: React.FC = () => {
     clearFolderDiffHistory,
     setFolderDiffIgnorePatterns,
     resetFolderDiffIgnorePatterns,
-    openAiDiff,
     triggerRefresh,
     pushToast,
   } = useExplorerStore();
@@ -171,6 +172,10 @@ export const FolderDiffModal: React.FC = () => {
   const [ignoreOpen, setIgnoreOpen] = useState(false);
   const [newIgnoreInput, setNewIgnoreInput] = useState('');
 
+  // Integrated AI Diff Side Drawer state
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [aiFileTarget, setAiFileTarget] = useState<AiFileTarget | null>(null);
+
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -191,6 +196,8 @@ export const FolderDiffModal: React.FC = () => {
     setSaveSessionName('');
     setIgnoreOpen(false);
     setNewIgnoreInput('');
+    setAiDrawerOpen(false);
+    setAiFileTarget(null);
   }, [folderDiffOpen, folderDiffLeft, folderDiffRight]);
 
   useEffect(() => {
@@ -655,6 +662,20 @@ export const FolderDiffModal: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 relative">
+            <button
+              type="button"
+              onClick={() => setAiDrawerOpen((v) => !v)}
+              title="Mở trợ lý AI phân tích Diff thư mục"
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs cursor-pointer transition-colors ${
+                aiDrawerOpen
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                  : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI Phân tích</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setHistoryOpen((v) => !v)}
@@ -1157,7 +1178,9 @@ export const FolderDiffModal: React.FC = () => {
           </div>
         )}
 
-        {/* Active Tab Body */}
+        {/* Active Tab Body + Integrated AI Drawer */}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          <div className="flex-1 min-w-0 flex flex-col min-h-0">
         {!report ? (
           <div className="flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center p-6 gap-5">
             <div className="flex flex-col items-center text-xs text-[var(--text-muted)] gap-2">
@@ -1851,12 +1874,32 @@ export const FolderDiffModal: React.FC = () => {
               rightDir={report?.right_dir || rightDir}
               ignoreWhitespace={ignoreWhitespace}
               onBackToTree={() => setActiveTab('tree')}
-              onAskAi={(lp, rp) => openAiDiff(lp, rp)}
+              onAskAi={(lp, rp) => {
+                setAiFileTarget({
+                  relPath: activeFileEntry?.rel_path || lp.split(/[\\/]/).pop() || 'file',
+                  leftPath: lp,
+                  rightPath: rp,
+                  triggerId: Date.now(),
+                });
+                setAiDrawerOpen(true);
+              }}
               onFileSaved={handleFileSaved}
               onDirtyChange={handleDirtyChange}
             />
           </div>
         )}
+          </div>
+          {aiDrawerOpen && (
+            <FolderDiffAiDrawer
+              report={report}
+              checkedEntries={checkedEntries}
+              ignoreWhitespace={ignoreWhitespace}
+              fileTarget={aiFileTarget}
+              onClearFileTarget={() => setAiFileTarget(null)}
+              onClose={() => setAiDrawerOpen(false)}
+            />
+          )}
+        </div>
       </div>
     </div>
   );
