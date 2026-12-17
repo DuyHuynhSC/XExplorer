@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
@@ -244,6 +244,17 @@ export const FolderDiffModal: React.FC = () => {
     overscan: 18,
   });
 
+  const handleDirtyChange = useCallback((relPath: string, dirty: boolean) => {
+    setDirtyTabs((prev) => {
+      const has = prev.has(relPath);
+      if (has === dirty) return prev;
+      const next = new Set(prev);
+      if (dirty) next.add(relPath);
+      else next.delete(relPath);
+      return next;
+    });
+  }, []);
+
   if (!folderDiffOpen) return null;
 
   const pickDirectory = async (side: 'left' | 'right') => {
@@ -470,17 +481,6 @@ export const FolderDiffModal: React.FC = () => {
     }
     closeFolderDiff();
   };
-
-  const handleDirtyChange = React.useCallback((relPath: string, dirty: boolean) => {
-    setDirtyTabs((prev) => {
-      const has = prev.has(relPath);
-      if (has === dirty) return prev;
-      const next = new Set(prev);
-      if (dirty) next.add(relPath);
-      else next.delete(relPath);
-      return next;
-    });
-  }, []);
 
   const handleFileSaved = async (relPath: string) => {
     if (!report || !isTauri()) return;
