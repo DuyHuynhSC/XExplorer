@@ -58,6 +58,9 @@ export const tauriApi = {
   checkNameConflicts: (sources: string[], destDir: string) =>
     invoke<string[]>('check_name_conflicts', { sources, destDir }),
 
+  startNativeFileDrag: (paths: string[]) =>
+    invoke<string>('start_native_file_drag', { paths }),
+
   renameItem: (oldPath: string, newName: string) =>
     invoke<string>('rename_item', { oldPath, newName }),
 

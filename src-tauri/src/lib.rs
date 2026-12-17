@@ -4,6 +4,7 @@ mod disk_analyzer;
 mod folder_diff;
 mod fs_ops;
 mod models;
+mod native_drag;
 mod office_preview;
 mod persistence;
 mod search;
@@ -170,6 +171,7 @@ pub fn run() {
             folder_diff::sync_diff_files,
             folder_diff::save_diff_file_content,
             folder_diff::recheck_diff_entry,
+            native_drag::start_native_file_drag,
             hide_to_tray,
             persistence::load_app_data,
             persistence::save_app_data,

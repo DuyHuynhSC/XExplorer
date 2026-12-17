@@ -24,7 +24,7 @@ import type {
   TabState,
 } from '../../types/explorer';
 import { getTagsForPath, resolveTagDefinitions } from '../../utils/fileTags';
-import { formatBytes, formatDateTime, getBaseName, getFileCategory } from '../../utils/format';
+import { formatBytes, formatDateTime, getFileCategory } from '../../utils/format';
 import { FileContextMenu } from './FileContextMenu';
 import { TagPickerPopover } from './TagPickerPopover';
 
@@ -223,8 +223,8 @@ export const FileList: React.FC<FileListProps> = ({
     resetColumnWidth,
     showGridLines,
     draggingFiles,
+    dragDropTargetDir,
     setDraggingFiles,
-    performFileDrop,
     tags,
     fileTags,
     remapFileTagPath,
@@ -255,8 +255,6 @@ export const FileList: React.FC<FileListProps> = ({
   const parentRef = useRef<HTMLDivElement>(null);
   const lastClickedIndexRef = useRef<number | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
-  const [dragCopyMode, setDragCopyMode] = useState(false);
   const [fallbackMenu, setFallbackMenu] = useState<{
     x: number;
     y: number;
@@ -424,32 +422,51 @@ export const FileList: React.FC<FileListProps> = ({
     }
   };
 
-  // Drag & Drop handlers for Cut & Paste (default) or Copy & Paste (Ctrl)
-  const handleDragStart = (entry: FileEntry, e: React.DragEvent) => {
-    const paths = selectedSet.has(entry.path) ? tab.selectedPaths : [entry.path];
-    setDraggingFiles({
-      sourcePaneId: paneId,
-      sourceTabId: tab.id,
-      sourceDir: tab.path,
-      paths,
-    });
-    e.dataTransfer.setData('text/plain', paths[0]);
-    e.dataTransfer.effectAllowed = 'copyMove';
-  };
+  // Pointer-based Drag initiator (tự động chuyển sang Native OLE Copy khi kéo ra ngoài app)
+  const handleItemPointerDown = (
+    entry: FileEntry,
+    isRenaming: boolean,
+    e: React.PointerEvent,
+  ) => {
+    if (e.button !== 0 || isRenaming) return;
+    if (e.target instanceof HTMLElement && e.target.closest('input, button')) return;
 
-  const handleDragEnd = () => {
-    setDraggingFiles(null);
-    setDropTargetDir(null);
-    setDragCopyMode(false);
-  };
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let started = false;
 
-  const handleDropToFolder = async (destDir: string, e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const isCopy = e.ctrlKey;
-    setDropTargetDir(null);
-    setDragCopyMode(false);
-    await performFileDrop(destDir, isCopy ? 'copy' : 'move');
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (started) return;
+      if ((ev.buttons & 1) === 0) {
+        cleanup();
+        return;
+      }
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 6) {
+        started = true;
+        cleanup();
+        const paths = selectedSet.has(entry.path) ? tab.selectedPaths : [entry.path];
+        setDraggingFiles({
+          sourcePaneId: paneId,
+          sourceTabId: tab.id,
+          sourceDir: tab.path,
+          paths,
+        });
+      }
+    };
+
+    const onUp = () => {
+      cleanup();
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const renderSortIcon = (field: SortField) => {
@@ -471,30 +488,17 @@ export const FileList: React.FC<FileListProps> = ({
 
   const isContainerDropActive =
     Boolean(draggingFiles) &&
-    dropTargetDir === tab.path &&
+    dragDropTargetDir === tab.path &&
     draggingFiles?.sourceDir.toLowerCase() !== tab.path.toLowerCase();
 
   return (
     <div
+      data-drop-dir={tab.path}
       className={`flex-1 min-h-0 flex flex-col relative ${
         isContainerDropActive ? 'ring-2 ring-inset ring-[var(--accent-cta)]' : ''
       }`}
       onClick={() => setSelectedPaths(paneId, tab.id, [])}
       onContextMenu={handleBackgroundContextMenu}
-      onDragOver={(e) => {
-        if (draggingFiles && draggingFiles.paths.length > 0) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
-          setDragCopyMode(e.ctrlKey);
-          setDropTargetDir(tab.path);
-        }
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-          setDropTargetDir(null);
-        }
-      }}
-      onDrop={(e) => handleDropToFolder(tab.path, e)}
     >
       {/* Details Header */}
       {tab.viewMode === 'details' && (
@@ -611,7 +615,8 @@ export const FileList: React.FC<FileListProps> = ({
               const isSelected = selectedSet.has(entry.path);
               const isRenaming =
                 renamingTarget?.paneId === paneId && renamingTarget.path === entry.path;
-              const isDropFolder = entry.is_dir && dropTargetDir === entry.path;
+              const isDropFolder =
+                Boolean(draggingFiles) && entry.is_dir && dragDropTargetDir === entry.path;
               const isBeingDragged = Boolean(
                 draggingFiles?.paths.includes(entry.path),
               );
@@ -624,25 +629,8 @@ export const FileList: React.FC<FileListProps> = ({
               return (
                 <div
                   key={entry.path}
-                  draggable={!isRenaming}
-                  onDragStart={(e) => handleDragStart(entry, e)}
-                  onDragEnd={handleDragEnd}
-                  onDragOver={(e) => {
-                    if (
-                      entry.is_dir &&
-                      draggingFiles &&
-                      !draggingFiles.paths.includes(entry.path)
-                    ) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
-                      setDragCopyMode(e.ctrlKey);
-                      setDropTargetDir(entry.path);
-                    }
-                  }}
-                  onDrop={(e) => {
-                    if (entry.is_dir) handleDropToFolder(entry.path, e);
-                  }}
+                  data-drop-dir={entry.is_dir ? entry.path : undefined}
+                  onPointerDown={(e) => handleItemPointerDown(entry, isRenaming, e)}
                   onClick={(e) => handleItemClick(entry, vRow.index, e)}
                   onDoubleClick={() => handleOpenEntry(entry)}
                   onContextMenu={(e) => handleItemContextMenu(entry, e)}
@@ -804,7 +792,8 @@ export const FileList: React.FC<FileListProps> = ({
           <div className="p-2 grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-1.5">
             {entries.map((entry, idx) => {
               const isSelected = selectedSet.has(entry.path);
-              const isDropFolder = entry.is_dir && dropTargetDir === entry.path;
+              const isDropFolder =
+                Boolean(draggingFiles) && entry.is_dir && dragDropTargetDir === entry.path;
               const isBeingDragged = Boolean(
                 draggingFiles?.paths.includes(entry.path),
               );
@@ -816,25 +805,8 @@ export const FileList: React.FC<FileListProps> = ({
               return (
                 <div
                   key={entry.path}
-                  draggable
-                  onDragStart={(e) => handleDragStart(entry, e)}
-                  onDragEnd={handleDragEnd}
-                  onDragOver={(e) => {
-                    if (
-                      entry.is_dir &&
-                      draggingFiles &&
-                      !draggingFiles.paths.includes(entry.path)
-                    ) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
-                      setDragCopyMode(e.ctrlKey);
-                      setDropTargetDir(entry.path);
-                    }
-                  }}
-                  onDrop={(e) => {
-                    if (entry.is_dir) handleDropToFolder(entry.path, e);
-                  }}
+                  data-drop-dir={entry.is_dir ? entry.path : undefined}
+                  onPointerDown={(e) => handleItemPointerDown(entry, false, e)}
                   onClick={(e) => handleItemClick(entry, idx, e)}
                   onDoubleClick={() => handleOpenEntry(entry)}
                   onContextMenu={(e) => handleItemContextMenu(entry, e)}
@@ -895,21 +867,6 @@ export const FileList: React.FC<FileListProps> = ({
           </div>
         )}
       </div>
-
-      {draggingFiles &&
-        dropTargetDir &&
-        (dropTargetDir !== tab.path ||
-          draggingFiles.sourceDir.toLowerCase() !== tab.path.toLowerCase()) && (
-          <div className="pointer-events-none absolute bottom-2 right-2 z-30 px-2.5 py-1 rounded-md border border-[var(--accent-cta)] bg-[var(--bg-surface)]/95 shadow-lg text-[11px] font-medium text-[var(--text-primary)]">
-            {dragCopyMode ? '📋 Sao chép' : '✂ Di chuyển'} {draggingFiles.paths.length} mục →{' '}
-            <span className="text-[var(--accent-cta)] font-semibold">
-              {getBaseName(dropTargetDir)}
-            </span>
-            {!dragCopyMode && (
-              <span className="text-[var(--text-muted)] ml-1">(giữ Ctrl để Copy)</span>
-            )}
-          </div>
-        )}
 
       {fallbackMenu && (
         <FileContextMenu

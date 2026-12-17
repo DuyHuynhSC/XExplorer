@@ -9,6 +9,7 @@ import {
 } from '@dnd-kit/core';
 import { AiDiffModal } from './components/AI/AiDiffModal';
 import { AiSettingsModal } from './components/AI/AiSettingsModal';
+import { FileDragOverlay } from './components/Common/FileDragOverlay';
 import { ToastContainer } from './components/Common/ToastContainer';
 import { FolderDiffModal } from './components/Diff/FolderDiffModal';
 import { DiskAnalyzerModal } from './components/DiskAnalyzer/DiskAnalyzerModal';
@@ -136,6 +137,7 @@ export const App: React.FC = () => {
       <AiSettingsModal />
       <AiDiffModal />
       <FolderDiffModal />
+      <FileDragOverlay />
       <ToastContainer />
     </div>
   );

@@ -190,6 +190,7 @@ interface ExplorerStore {
     sourceDir: string;
     paths: string[];
   } | null;
+  dragDropTargetDir: string | null;
 
   initialize: () => Promise<void>;
   setActivePane: (paneId: string) => void;
@@ -298,6 +299,7 @@ interface ExplorerStore {
       paths: string[];
     } | null,
   ) => void;
+  setDragDropTargetDir: (dir: string | null) => void;
   performFileDrop: (destDir: string, mode: 'move' | 'copy') => Promise<void>;
 }
 
@@ -393,6 +395,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     folderDiffHistory: [],
     folderDiffIgnorePatterns: [...DEFAULT_DIFF_IGNORE_PATTERNS],
     draggingFiles: null,
+    dragDropTargetDir: null,
 
     initialize: async () => {
       if (get().initialized) return;
@@ -1559,6 +1562,17 @@ export const useExplorerStore = create<ExplorerStore>()(
     setDraggingFiles: (payload) => {
       set((s) => {
         s.draggingFiles = payload;
+        if (!payload) {
+          s.dragDropTargetDir = null;
+        }
+      });
+    },
+
+    setDragDropTargetDir: (dir) => {
+      set((s) => {
+        if (s.dragDropTargetDir !== dir) {
+          s.dragDropTargetDir = dir;
+        }
       });
     },
 
@@ -1646,6 +1660,7 @@ export const useExplorerStore = create<ExplorerStore>()(
       } finally {
         set((s) => {
           s.draggingFiles = null;
+          s.dragDropTargetDir = null;
         });
       }
     },

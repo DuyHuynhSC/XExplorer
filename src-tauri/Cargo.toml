@@ -37,6 +37,7 @@ quick-xml = "0.37"
 encoding_rs = "0.8"
 
 [target.'cfg(windows)'.dependencies]
+windows-core = "0.58"
 windows = { version = "0.58", features = [
   "Win32_Foundation",
   "Win32_UI_Shell",
@@ -48,5 +49,7 @@ windows = { version = "0.58", features = [
   "Win32_Storage_FileSystem",
   "Win32_System_LibraryLoader",
   "Win32_System_Registry",
-  "Win32_NetworkManagement_WNet"
+  "Win32_System_SystemServices",
+  "Win32_NetworkManagement_WNet",
+  "implement"
 ] }
