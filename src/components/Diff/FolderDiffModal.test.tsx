@@ -110,4 +110,20 @@ describe('FolderDiffModal', () => {
     const toasts = useExplorerStore.getState().toasts;
     expect(toasts.some((t) => t.message.includes('Alt+P'))).toBe(true);
   });
+
+  it('still triggers Alt+P when focus is on a checkbox input', () => {
+    useExplorerStore.setState({ toasts: [] });
+    render(<FolderDiffModal />);
+
+    act(() => {
+      useExplorerStore.getState().openFolderDiff('C:\\A', 'C:\\B');
+    });
+
+    const checkbox = screen.getByLabelText('Đệ quy thư mục con') as HTMLInputElement;
+    checkbox.focus();
+    fireEvent.keyDown(checkbox, { key: 'p', code: 'KeyP', altKey: true });
+
+    const toasts = useExplorerStore.getState().toasts;
+    expect(toasts.some((t) => t.message.includes('Alt+P'))).toBe(true);
+  });
 });

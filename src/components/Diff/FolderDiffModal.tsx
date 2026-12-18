@@ -456,10 +456,15 @@ export const FolderDiffModal: React.FC = () => {
         return;
       }
 
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'p') {
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.code === 'KeyP' || e.key.toLowerCase() === 'p')
+      ) {
         const target = e.target as HTMLElement | null;
         const tag = target?.tagName?.toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) {
+        if (tag === 'textarea' || target?.isContentEditable) {
           return;
         }
         e.preventDefault();
