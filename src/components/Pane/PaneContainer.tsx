@@ -9,7 +9,7 @@ import {
   sortEntries,
   toDeepSearchCriteria,
 } from '../../utils/filterEngine';
-import { formatBytes } from '../../utils/format';
+import { formatBytes, isUncServerRoot } from '../../utils/format';
 import { genId } from '../../utils/layoutTree';
 import { AddressBar } from './AddressBar';
 import { FileList } from './FileList';
@@ -27,6 +27,7 @@ export const PaneContainer: React.FC<PaneContainerProps> = ({ pane }) => {
     updateTabFilter,
     refreshSignals,
     showHiddenFiles,
+    addNetworkHost,
     tags,
     fileTags,
   } = useExplorerStore();
@@ -67,6 +68,9 @@ export const PaneContainer: React.FC<PaneContainerProps> = ({ pane }) => {
         activeTab.filter.includeSystem,
       );
       setRawEntries(items);
+      if (isUncServerRoot(activeTab.path)) {
+        addNetworkHost(activeTab.path);
+      }
     } catch (err) {
       setError(String(err));
       setRawEntries([]);
@@ -151,7 +155,7 @@ export const PaneContainer: React.FC<PaneContainerProps> = ({ pane }) => {
       setFolderSizeProgress(null);
     }
 
-    if (!isTauri() || !activeTab || activeTab.filter.deepSearch) {
+    if (!isTauri() || !activeTab || activeTab.filter.deepSearch || isUncServerRoot(currentPath)) {
       setFolderSizeProgress(null);
       return;
     }

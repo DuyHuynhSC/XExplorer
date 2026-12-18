@@ -113,23 +113,295 @@ pub fn build_file_entry(path: &Path) -> Option<FileEntry> {
     })
 }
 
-#[tauri::command]
-pub fn list_directory(
+pub fn normalize_input_path(path: &str) -> String {
+    let trimmed = path.trim().replace('¥', "\\");
+    if trimmed.starts_with("//") {
+        trimmed.replace('/', "\\")
+    } else {
+        trimmed
+    }
+}
+
+pub fn parse_unc_server_root(path: &str) -> Option<String> {
+    let norm = normalize_input_path(path);
+    let rest = norm.strip_prefix("\\\\")?;
+    let host = rest.trim_end_matches('\\');
+    if host.is_empty() || host.contains('\\') {
+        None
+    } else {
+        Some(format!("\\\\{}", host))
+    }
+}
+
+#[cfg(windows)]
+fn is_auth_error_code(code: u32) -> bool {
+    matches!(code, 5 | 86 | 1219 | 1312 | 1326 | 1327 | 1330 | 1331 | 1909)
+}
+
+#[cfg(windows)]
+fn extract_unc_share_root(path: &str) -> Option<String> {
+    let norm = normalize_input_path(path);
+    let rest = norm.strip_prefix("\\\\")?;
+    let mut parts = rest.split('\\').filter(|s| !s.is_empty());
+    let server = parts.next()?;
+    let share = parts.next()?;
+    Some(format!("\\\\{}\\{}", server, share))
+}
+
+#[cfg(windows)]
+fn prompt_smb_login(target_unc: &str, owner_hwnd_val: isize) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::NetworkManagement::WNet::{
+        WNetAddConnection3W, CONNECT_INTERACTIVE, CONNECT_PROMPT, NETRESOURCEW,
+        RESOURCETYPE_DISK,
+    };
+
+    let mut remote_w: Vec<u16> = OsStr::new(target_unc)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let net_res = NETRESOURCEW {
+        dwType: RESOURCETYPE_DISK,
+        lpRemoteName: PWSTR(remote_w.as_mut_ptr()),
+        ..Default::default()
+    };
+
+    let owner = HWND(owner_hwnd_val as *mut _);
+    let ret = unsafe {
+        WNetAddConnection3W(
+            owner,
+            &net_res,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            CONNECT_INTERACTIVE | CONNECT_PROMPT,
+        )
+    };
+    if ret.0 == 0 {
+        Ok(())
+    } else if ret.0 == 1223 {
+        Err("Đã hủy đăng nhập thư mục mạng".to_string())
+    } else {
+        Err(format!(
+            "Không thể kết nối mạng tới {} (mã lỗi: {})",
+            target_unc, ret.0
+        ))
+    }
+}
+
+#[cfg(windows)]
+fn enum_unc_shares_once(server_unc: &str, include_hidden: bool) -> Result<Vec<FileEntry>, u32> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::NetworkManagement::WNet::{
+        WNetCloseEnum, WNetEnumResourceW, WNetOpenEnumW, NETRESOURCEW, RESOURCETYPE_DISK,
+        RESOURCE_GLOBALNET, WNET_OPEN_ENUM_USAGE,
+    };
+
+    let mut remote_w: Vec<u16> = OsStr::new(server_unc)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let net_res = NETRESOURCEW {
+        dwScope: RESOURCE_GLOBALNET,
+        dwType: RESOURCETYPE_DISK,
+        lpRemoteName: PWSTR(remote_w.as_mut_ptr()),
+        ..Default::default()
+    };
+
+    let mut handle = HANDLE::default();
+    let open_ret = unsafe {
+        WNetOpenEnumW(
+            RESOURCE_GLOBALNET,
+            RESOURCETYPE_DISK,
+            WNET_OPEN_ENUM_USAGE(0),
+            Some(&net_res),
+            &mut handle,
+        )
+    };
+    if open_ret.0 != 0 {
+        return Err(open_ret.0);
+    }
+
+    let mut entries = Vec::new();
+    let mut buf = vec![0u8; 65536];
+    let server_prefix = format!("{}\\", server_unc.trim_end_matches('\\')).to_lowercase();
+
+    loop {
+        let mut count = u32::MAX;
+        let mut buf_size = buf.len() as u32;
+        let enum_ret = unsafe {
+            WNetEnumResourceW(
+                handle,
+                &mut count,
+                buf.as_mut_ptr() as *mut _,
+                &mut buf_size,
+            )
+        };
+        if enum_ret.0 == 0 {
+            let items = unsafe {
+                std::slice::from_raw_parts(buf.as_ptr() as *const NETRESOURCEW, count as usize)
+            };
+            for item in items {
+                if item.lpRemoteName.0.is_null() {
+                    continue;
+                }
+                let remote_str = unsafe {
+                    let mut len = 0usize;
+                    while *item.lpRemoteName.0.add(len) != 0 {
+                        len += 1;
+                    }
+                    String::from_utf16_lossy(std::slice::from_raw_parts(item.lpRemoteName.0, len))
+                };
+                let share_name = if remote_str.to_lowercase().starts_with(&server_prefix) {
+                    remote_str[server_prefix.len()..]
+                        .trim_end_matches('\\')
+                        .to_string()
+                } else {
+                    remote_str
+                        .trim_end_matches('\\')
+                        .rsplit('\\')
+                        .next()
+                        .unwrap_or(&remote_str)
+                        .to_string()
+                };
+                if share_name.is_empty() {
+                    continue;
+                }
+                let is_hidden = share_name.ends_with('$');
+                if !include_hidden && is_hidden {
+                    continue;
+                }
+                entries.push(FileEntry {
+                    name: share_name,
+                    path: remote_str,
+                    extension: String::new(),
+                    is_dir: true,
+                    is_symlink: false,
+                    size: 0,
+                    modified_ms: 0,
+                    created_ms: 0,
+                    is_hidden,
+                    is_system: false,
+                    is_readonly: false,
+                });
+            }
+        } else {
+            // 259 = ERROR_NO_MORE_ITEMS
+            break;
+        }
+    }
+
+    unsafe {
+        let _ = WNetCloseEnum(handle);
+    }
+
+    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(entries)
+}
+
+#[cfg(windows)]
+fn list_unc_server_shares(
+    server_unc: &str,
+    include_hidden: bool,
+    owner_hwnd_val: isize,
+) -> Result<Vec<FileEntry>, String> {
+    match enum_unc_shares_once(server_unc, include_hidden) {
+        Ok(list) => Ok(list),
+        Err(code) if is_auth_error_code(code) => {
+            prompt_smb_login(server_unc, owner_hwnd_val)?;
+            enum_unc_shares_once(server_unc, include_hidden).map_err(|e| {
+                format!(
+                    "Không thể liệt kê thư mục chia sẻ trên {} (mã lỗi: {})",
+                    server_unc, e
+                )
+            })
+        }
+        Err(53) | Err(67) | Err(1203) => Err(format!(
+            "Không tìm thấy máy chủ mạng hoặc không thể kết nối tới: {}",
+            server_unc
+        )),
+        Err(code) => Err(format!(
+            "Không thể truy cập {} (mã lỗi mạng: {})",
+            server_unc, code
+        )),
+    }
+}
+
+fn list_directory_sync(
     path: String,
     include_hidden: bool,
     include_system: bool,
+    owner_hwnd_val: isize,
 ) -> Result<Vec<FileEntry>, String> {
-    let dir_path = Path::new(&path);
-    if !dir_path.exists() {
-        return Err(format!("Đường dẫn không tồn tại: {}", path));
-    }
-    if !dir_path.is_dir() {
-        return Err(format!("Không phải thư mục: {}", path));
+    let norm_path = normalize_input_path(&path);
+    if let Some(server_unc) = parse_unc_server_root(&norm_path) {
+        #[cfg(windows)]
+        {
+            return list_unc_server_shares(&server_unc, include_hidden, owner_hwnd_val);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (server_unc, owner_hwnd_val);
+            return Err("Chỉ hỗ trợ liệt kê share mạng trên Windows".to_string());
+        }
     }
 
+    let dir_path = Path::new(&norm_path);
+    let read_res = fs::read_dir(dir_path);
+
+    let read = match read_res {
+        Ok(r) => r,
+        Err(e) => {
+            #[cfg(windows)]
+            {
+                if norm_path.starts_with("\\\\") {
+                    if let Some(code) = e.raw_os_error().map(|c| c as u32) {
+                        if is_auth_error_code(code) {
+                            if let Some(share_root) = extract_unc_share_root(&norm_path) {
+                                prompt_smb_login(&share_root, owner_hwnd_val)?;
+                                return read_dir_entries(
+                                    dir_path,
+                                    include_hidden,
+                                    include_system,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            if !dir_path.exists() {
+                return Err(format!("Đường dẫn không tồn tại: {}", norm_path));
+            }
+            if !dir_path.is_dir() {
+                return Err(format!("Không phải thư mục: {}", norm_path));
+            }
+            return Err(format!("Không thể đọc thư mục: {}", e));
+        }
+    };
+
+    collect_dir_entries(read, include_hidden, include_system)
+}
+
+fn read_dir_entries(
+    dir_path: &Path,
+    include_hidden: bool,
+    include_system: bool,
+) -> Result<Vec<FileEntry>, String> {
     let read = fs::read_dir(dir_path).map_err(|e| format!("Không thể đọc thư mục: {}", e))?;
-    let mut entries = Vec::new();
+    collect_dir_entries(read, include_hidden, include_system)
+}
 
+fn collect_dir_entries(
+    read: fs::ReadDir,
+    include_hidden: bool,
+    include_system: bool,
+) -> Result<Vec<FileEntry>, String> {
+    let mut entries = Vec::new();
     for item in read.flatten() {
         if let Some(entry) = build_file_entry(&item.path()) {
             if !include_hidden && entry.is_hidden {
@@ -149,6 +421,28 @@ pub fn list_directory(
     });
 
     Ok(entries)
+}
+
+#[tauri::command]
+pub async fn list_directory(
+    window: tauri::Window,
+    path: String,
+    include_hidden: bool,
+    include_system: bool,
+) -> Result<Vec<FileEntry>, String> {
+    #[cfg(windows)]
+    let owner_hwnd_val = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let owner_hwnd_val = {
+        let _ = window;
+        0isize
+    };
+
+    tokio::task::spawn_blocking(move || {
+        list_directory_sync(path, include_hidden, include_system, owner_hwnd_val)
+    })
+    .await
+    .map_err(|e| format!("Lỗi đọc thư mục: {}", e))?
 }
 
 fn format_network_drive_name(unc_path: &str, drive_short: &str, volume_label: &str) -> String {
@@ -1063,7 +1357,7 @@ mod tests {
         let sub = create_folder(root.to_string_lossy().to_string(), "docs".into()).unwrap();
         let file = create_file(sub.clone(), "hello.txt".into()).unwrap();
 
-        let entries = list_directory(sub.clone(), true, true).unwrap();
+        let entries = list_directory_sync(sub.clone(), true, true, 0).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "hello.txt");
         assert_eq!(entries[0].extension, "txt");
@@ -1188,5 +1482,24 @@ mod tests {
         assert_eq!(fs::read_to_string(&file_b).unwrap(), "v1");
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn test_parse_unc_server_root_and_normalize() {
+        assert_eq!(normalize_input_path("¥¥172.16.2.123"), "\\\\172.16.2.123");
+        assert_eq!(
+            normalize_input_path("//172.16.2.123/Shared"),
+            "\\\\172.16.2.123\\Shared"
+        );
+        assert_eq!(
+            parse_unc_server_root("\\\\172.16.2.123"),
+            Some("\\\\172.16.2.123".to_string())
+        );
+        assert_eq!(
+            parse_unc_server_root("¥¥172.16.2.123\\"),
+            Some("\\\\172.16.2.123".to_string())
+        );
+        assert_eq!(parse_unc_server_root("\\\\172.16.2.123\\Shared"), None);
+        assert_eq!(parse_unc_server_root("C:\\Users"), None);
     }
 }

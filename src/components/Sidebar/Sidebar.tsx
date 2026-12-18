@@ -9,13 +9,16 @@ import {
   Music,
   Network,
   PieChart,
+  Plus,
   RefreshCw,
+  Server,
   Video,
+  X,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { DriveInfo, QuickAccessItem } from '../../types/explorer';
-import { formatBytes } from '../../utils/format';
+import { formatBytes, isUncServerRoot, normalizeInputPath } from '../../utils/format';
 import { findPane } from '../../utils/layoutTree';
 import { DEFAULT_WORKSPACE_COLOR, getWorkspaceCounts } from '../../utils/workspaceMeta';
 import { WorkspaceIcon } from '../Common/WorkspaceIcon';
@@ -53,6 +56,9 @@ export const Sidebar: React.FC = () => {
     openDiskAnalyzer,
     draggingFiles,
     dragDropTargetDir,
+    networkHosts,
+    addNetworkHost,
+    removeNetworkHost,
     tags,
     fileTags,
     updateTabFilter,
@@ -227,6 +233,84 @@ export const Sidebar: React.FC = () => {
             );
           })}
         </div>
+      </div>
+
+      {/* Network Hosts / IP Shares */}
+      <div>
+        <div className="px-2 pb-1 flex items-center justify-between text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <span>Mạng (IP / Share)</span>
+          <button
+            type="button"
+            onClick={() => {
+              const raw = window.prompt(
+                'Nhập địa chỉ IP hoặc thư mục chia sẻ (VD: \\\\172.16.2.123 hoặc \\\\172.16.2.123\\Shared):',
+                '\\\\',
+              );
+              if (!raw) return;
+              const clean = normalizeInputPath(raw).replace(/\//g, '\\').replace(/\\+$/, '');
+              if (!clean.startsWith('\\\\') || clean.length <= 2) return;
+              addNetworkHost(clean);
+              if (activePane && activeTab) {
+                navigateTab(activePane.id, activeTab.id, clean);
+              }
+            }}
+            title="Kết nối tới IP / Thư mục chia sẻ mới"
+            className="p-0.5 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
+
+        {networkHosts.length === 0 ? (
+          <div className="px-2 py-1 text-[0.6875rem] text-[var(--text-muted)]">
+            Nhập <span className="font-mono">\\172.16.2.123</span> ở thanh địa chỉ hoặc bấm +
+          </div>
+        ) : (
+          <div className="space-y-0.5">
+            {networkHosts.map((host) => {
+              const isServerRoot = isUncServerRoot(host);
+              const isActive =
+                activeTab?.path.replace(/\\+$/, '').toLowerCase() === host.toLowerCase();
+              return (
+                <div
+                  key={host}
+                  onClick={(e) => handleNavigate(host, e)}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      handleNavigate(host, e);
+                    }
+                  }}
+                  title={host}
+                  data-drop-dir={isServerRoot ? undefined : host}
+                  className={`group w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded text-xs cursor-pointer transition-colors duration-150 ${
+                    !isServerRoot && draggingFiles && dragDropTargetDir === host
+                      ? 'bg-[var(--accent-cta-soft)] ring-1 ring-[var(--accent-cta)] text-[var(--accent-cta)] font-medium'
+                      : isActive
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Server className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+                    <span className="truncate font-mono-tabular text-[11px]">{host}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeNetworkHost(host);
+                    }}
+                    title="Xóa khỏi danh sách"
+                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Tags màu */}

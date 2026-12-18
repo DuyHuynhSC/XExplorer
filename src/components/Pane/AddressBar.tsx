@@ -14,7 +14,7 @@ import {
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { TabState } from '../../types/explorer';
-import { getPathSegments } from '../../utils/format';
+import { getPathSegments, normalizeInputPath } from '../../utils/format';
 
 interface AddressBarProps {
   paneId: string;
@@ -53,8 +53,9 @@ export const AddressBar: React.FC<AddressBarProps> = ({ paneId, tab, onRefresh }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (draftPath.trim()) {
-      navigateTab(paneId, tab.id, draftPath.trim());
+    const clean = normalizeInputPath(draftPath);
+    if (clean) {
+      navigateTab(paneId, tab.id, clean);
     }
     setEditing(false);
   };

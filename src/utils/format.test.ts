@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { getBaseName, getFileCategory, getParentPath, getPathSegments } from './format';
+import {
+  getBaseName,
+  getFileCategory,
+  getParentPath,
+  getPathSegments,
+  isUncServerRoot,
+  normalizeInputPath,
+} from './format';
 
 describe('format path utilities', () => {
   it('handles local Windows paths', () => {
@@ -15,18 +22,25 @@ describe('format path utilities', () => {
     ]);
   });
 
-  it('handles UNC network paths', () => {
-    expect(getBaseName('\\\\192.168.1.10\\Shared')).toBe('\\\\192.168.1.10\\Shared');
+  it('handles UNC network paths and server roots', () => {
+    expect(normalizeInputPath('¥¥172.16.2.123')).toBe('\\\\172.16.2.123');
+    expect(isUncServerRoot('\\\\172.16.2.123')).toBe(true);
+    expect(isUncServerRoot('\\\\172.16.2.123\\Shared')).toBe(false);
+
+    expect(getBaseName('\\\\172.16.2.123')).toBe('\\\\172.16.2.123');
+    expect(getBaseName('\\\\192.168.1.10\\Shared')).toBe('Shared');
     expect(getBaseName('\\\\192.168.1.10\\Shared\\Docs\\2026')).toBe('2026');
 
-    expect(getParentPath('\\\\192.168.1.10\\Shared')).toBeNull();
+    expect(getParentPath('\\\\172.16.2.123')).toBeNull();
+    expect(getParentPath('\\\\192.168.1.10\\Shared')).toBe('\\\\192.168.1.10');
     expect(getParentPath('\\\\192.168.1.10\\Shared\\Docs')).toBe('\\\\192.168.1.10\\Shared');
     expect(getParentPath('\\\\192.168.1.10\\Shared\\Docs\\2026')).toBe(
       '\\\\192.168.1.10\\Shared\\Docs'
     );
 
     expect(getPathSegments('\\\\192.168.1.10\\Shared\\Docs\\2026')).toEqual([
-      { label: '\\\\192.168.1.10\\Shared', path: '\\\\192.168.1.10\\Shared' },
+      { label: '\\\\192.168.1.10', path: '\\\\192.168.1.10' },
+      { label: 'Shared', path: '\\\\192.168.1.10\\Shared' },
       { label: 'Docs', path: '\\\\192.168.1.10\\Shared\\Docs' },
       { label: '2026', path: '\\\\192.168.1.10\\Shared\\Docs\\2026' },
     ]);

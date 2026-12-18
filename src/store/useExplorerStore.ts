@@ -41,7 +41,7 @@ import {
   removeFilterHistoryItem,
   upsertFilterHistory,
 } from '../utils/filterHistory';
-import { getBaseName, getParentPath } from '../utils/format';
+import { getBaseName, getParentPath, normalizeInputPath } from '../utils/format';
 import {
   closePane,
   createDefaultTab,
@@ -191,6 +191,7 @@ interface ExplorerStore {
     paths: string[];
   } | null;
   dragDropTargetDir: string | null;
+  networkHosts: string[];
 
   initialize: () => Promise<void>;
   setActivePane: (paneId: string) => void;
@@ -301,6 +302,8 @@ interface ExplorerStore {
   ) => void;
   setDragDropTargetDir: (dir: string | null) => void;
   performFileDrop: (destDir: string, mode: 'move' | 'copy') => Promise<void>;
+  addNetworkHost: (path: string) => void;
+  removeNetworkHost: (path: string) => void;
 }
 
 const initialLayout = createPresetLayout('dual-v', 'C:\\');
@@ -396,6 +399,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     folderDiffIgnorePatterns: [...DEFAULT_DIFF_IGNORE_PATTERNS],
     draggingFiles: null,
     dragDropTargetDir: null,
+    networkHosts: [],
 
     initialize: async () => {
       if (get().initialized) return;
@@ -412,6 +416,7 @@ export const useExplorerStore = create<ExplorerStore>()(
             profilesRaw,
             diffHistoryRaw,
             diffIgnoreRaw,
+            networkHostsRaw,
           ] = await Promise.all([
             tauriApi.loadAppData('session'),
             tauriApi.loadAppData('workspaces'),
@@ -423,6 +428,7 @@ export const useExplorerStore = create<ExplorerStore>()(
             tauriApi.loadAppData('ai_profiles'),
             tauriApi.loadAppData('diff_history'),
             tauriApi.loadAppData('diff_ignore_patterns'),
+            tauriApi.loadAppData('network_hosts'),
           ]);
 
           set((s) => {
@@ -543,6 +549,16 @@ export const useExplorerStore = create<ExplorerStore>()(
                 const parsed = JSON.parse(diffIgnoreRaw) as string[];
                 if (Array.isArray(parsed)) {
                   s.folderDiffIgnorePatterns = parsed;
+                }
+              } catch {
+                // Ignore
+              }
+            }
+            if (networkHostsRaw) {
+              try {
+                const parsed = JSON.parse(networkHostsRaw) as string[];
+                if (Array.isArray(parsed)) {
+                  s.networkHosts = parsed;
                 }
               } catch {
                 // Ignore
@@ -1663,6 +1679,31 @@ export const useExplorerStore = create<ExplorerStore>()(
           s.dragDropTargetDir = null;
         });
       }
+    },
+
+    addNetworkHost: (path) => {
+      const cleaned = normalizeInputPath(path).replace(/\//g, '\\').replace(/\\+$/, '');
+      if (!cleaned.startsWith('\\\\') || cleaned.length <= 2) return;
+      set((s) => {
+        const lower = cleaned.toLowerCase();
+        const filtered = s.networkHosts.filter((h) => h.toLowerCase() !== lower);
+        const next = [cleaned, ...filtered].slice(0, 20);
+        s.networkHosts = next;
+        if (isTauri()) {
+          tauriApi.saveAppData('network_hosts', JSON.stringify(next)).catch(() => {});
+        }
+      });
+    },
+
+    removeNetworkHost: (path) => {
+      const lower = path.toLowerCase();
+      set((s) => {
+        const next = s.networkHosts.filter((h) => h.toLowerCase() !== lower);
+        s.networkHosts = next;
+        if (isTauri()) {
+          tauriApi.saveAppData('network_hosts', JSON.stringify(next)).catch(() => {});
+        }
+      });
     },
   })),
 );

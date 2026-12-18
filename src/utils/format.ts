@@ -47,21 +47,34 @@ export function getFileCategory(extension: string, isDir: boolean): FileCategory
   return 'file';
 }
 
+export function normalizeInputPath(path: string): string {
+  const trimmed = path.trim().replace(/\u00A5/g, '\\');
+  if (trimmed.startsWith('//')) {
+    return trimmed.replace(/\//g, '\\');
+  }
+  return trimmed;
+}
+
+export function isUncServerRoot(path: string): boolean {
+  const norm = normalizeInputPath(path).replace(/\//g, '\\').replace(/\\+$/, '');
+  return /^\\\\[^\\]+$/.test(norm);
+}
+
 export function getBaseName(path: string): string {
-  const cleaned = path.replace(/\//g, '\\').replace(/\\+$/, '');
+  const cleaned = normalizeInputPath(path).replace(/\//g, '\\').replace(/\\+$/, '');
   if (!cleaned) return path;
   if (/^[a-zA-Z]:$/.test(cleaned)) return `${cleaned}\\`;
-  if (/^\\\\[^\\]+\\[^\\]+$/.test(cleaned)) return cleaned;
+  if (/^\\\\[^\\]+$/.test(cleaned)) return cleaned;
   const parts = cleaned.split('\\');
   return parts[parts.length - 1] || cleaned;
 }
 
 export function getParentPath(path: string): string | null {
-  const cleaned = path.replace(/\//g, '\\').replace(/\\+$/, '');
+  const cleaned = normalizeInputPath(path).replace(/\//g, '\\').replace(/\\+$/, '');
   if (/^[a-zA-Z]:$/.test(cleaned)) return null;
   if (cleaned.startsWith('\\\\')) {
     const parts = cleaned.slice(2).split('\\').filter(Boolean);
-    if (parts.length <= 2) return null;
+    if (parts.length <= 1) return null;
     return `\\\\${parts.slice(0, -1).join('\\')}`;
   }
   const idx = cleaned.lastIndexOf('\\');
@@ -77,18 +90,15 @@ export interface PathSegment {
 }
 
 export function getPathSegments(path: string): PathSegment[] {
-  const normalized = path.replace(/\//g, '\\').replace(/\\+$/, '');
+  const normalized = normalizeInputPath(path).replace(/\//g, '\\').replace(/\\+$/, '');
   if (!normalized) return [];
   if (normalized.startsWith('\\\\')) {
     const parts = normalized.slice(2).split('\\').filter(Boolean);
     if (parts.length === 0) return [];
-    if (parts.length === 1) {
-      return [{ label: `\\\\${parts[0]}`, path: `\\\\${parts[0]}` }];
-    }
-    const root = `\\\\${parts[0]}\\${parts[1]}`;
-    const segments: PathSegment[] = [{ label: root, path: root }];
-    let acc = root;
-    for (let i = 2; i < parts.length; i++) {
+    const server = `\\\\${parts[0]}`;
+    const segments: PathSegment[] = [{ label: server, path: server }];
+    let acc = server;
+    for (let i = 1; i < parts.length; i++) {
       acc = `${acc}\\${parts[i]}`;
       segments.push({ label: parts[i], path: acc });
     }
