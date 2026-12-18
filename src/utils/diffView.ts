@@ -301,3 +301,19 @@ export function extractSideTextFromLines(
   }
   return out.join('\n');
 }
+
+export function formatWhitespaceText(text: string, showWhitespace: boolean): string {
+  if (!showWhitespace) return text;
+  return text.replace(/[\t ]/g, (ch) => (ch === '\t' ? '→   ' : '·'));
+}
+
+export function formatWhitespaceTokens(
+  tokens: InlineToken[],
+  showWhitespace: boolean,
+): InlineToken[] {
+  if (!showWhitespace) return tokens;
+  return tokens.map((tok) => ({
+    ...tok,
+    text: formatWhitespaceText(tok.text, true),
+  }));
+}

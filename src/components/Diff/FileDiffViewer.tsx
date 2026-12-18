@@ -31,6 +31,8 @@ import {
   computeDiffStatsFromLines,
   computeInlineWordDiff,
   extractSideTextFromLines,
+  formatWhitespaceText,
+  formatWhitespaceTokens,
   type InlineToken,
 } from '../../utils/diffView';
 import { isCustomPairTabKey } from '../../utils/diffPairing';
@@ -102,6 +104,9 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   >([]);
   const [saving, setSaving] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  const [selectedRowIndex, setSelectedRowIndex] = useState<number | null>(null);
+  const [showLineDetail, setShowLineDetail] = useState(true);
+  const [showDetailWhitespace, setShowDetailWhitespace] = useState(true);
 
   const isCustomPair = entry ? isCustomPairTabKey(entry.rel_path) : false;
   const displayLabel = entry ? (isCustomPair ? entry.name : entry.rel_path) : '';
@@ -124,6 +129,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     setDirtyLeft(false);
     setDirtyRight(false);
     setUndoStack([]);
+    setSelectedRowIndex(null);
   }, [entry?.rel_path]);
 
   useEffect(() => {
@@ -133,6 +139,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
 
   useEffect(() => {
     setBookmarkedRows(new Set());
+    setSelectedRowIndex(null);
   }, [viewMode]);
 
   useEffect(() => {
@@ -359,7 +366,9 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
       ((nextIdx % hunkDisplayIndices.length) + hunkDisplayIndices.length) %
       hunkDisplayIndices.length;
     setActiveHunk(bounded);
-    virtualizer.scrollToIndex(hunkDisplayIndices[bounded], { align: 'center' });
+    const targetRow = hunkDisplayIndices[bounded];
+    setSelectedRowIndex(targetRow);
+    virtualizer.scrollToIndex(targetRow, { align: 'center' });
   };
 
   const isDirty = dirtyLeft || dirtyRight;
@@ -369,6 +378,86 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     activeStats.removed === 0
       ? 'identical'
       : diffResult?.status;
+
+  const selectedLineDetail = useMemo(() => {
+    if (selectedRowIndex === null || effectiveStatus !== 'ok') return null;
+
+    if (viewMode === 'side-by-side') {
+      const item = displaySideRows[selectedRowIndex];
+      if (!item || item.type === 'collapsed') return null;
+      const r = item.row;
+      return {
+        leftLine: r.leftLine,
+        rightLine: r.rightLine,
+        leftText: r.leftText,
+        rightText: r.rightText,
+        leftType: r.leftType,
+        rightType: r.rightType,
+      };
+    }
+
+    const item = displayUnifiedRows[selectedRowIndex];
+    if (!item || item.type === 'collapsed') return null;
+    const line = item.row;
+    if (line.kind === 'equal') {
+      return {
+        leftLine: line.left_line,
+        rightLine: line.right_line,
+        leftText: line.text,
+        rightText: line.text,
+        leftType: 'equal' as const,
+        rightType: 'equal' as const,
+      };
+    }
+    if (line.kind === 'removed') {
+      const nextItem = displayUnifiedRows[selectedRowIndex + 1];
+      const pairedRight =
+        nextItem && nextItem.type === 'row' && nextItem.row.kind === 'added'
+          ? nextItem.row
+          : null;
+      return {
+        leftLine: line.left_line,
+        rightLine: pairedRight ? pairedRight.right_line : null,
+        leftText: line.text,
+        rightText: pairedRight ? pairedRight.text : null,
+        leftType: 'removed' as const,
+        rightType: pairedRight ? ('added' as const) : ('empty' as const),
+      };
+    }
+    const prevItem = displayUnifiedRows[selectedRowIndex - 1];
+    const pairedLeft =
+      prevItem && prevItem.type === 'row' && prevItem.row.kind === 'removed'
+        ? prevItem.row
+        : null;
+    return {
+      leftLine: pairedLeft ? pairedLeft.left_line : null,
+      rightLine: line.right_line,
+      leftText: pairedLeft ? pairedLeft.text : null,
+      rightText: line.text,
+      leftType: pairedLeft ? ('removed' as const) : ('empty' as const),
+      rightType: 'added' as const,
+    };
+  }, [selectedRowIndex, effectiveStatus, viewMode, displaySideRows, displayUnifiedRows]);
+
+  const selectedDetailInline = useMemo(() => {
+    if (
+      !selectedLineDetail ||
+      selectedLineDetail.leftText === null ||
+      selectedLineDetail.rightText === null
+    ) {
+      return null;
+    }
+    if (
+      selectedLineDetail.leftType === 'removed' ||
+      selectedLineDetail.rightType === 'added'
+    ) {
+      return computeInlineWordDiff(
+        selectedLineDetail.leftText,
+        selectedLineDetail.rightText,
+      );
+    }
+    return null;
+  }, [selectedLineDetail]);
 
   const handleMergeHunk = (
     hunkIndex: number,
@@ -988,9 +1077,12 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                     r.hunkIndex !== null &&
                     firstRowOfHunk.get(r.hunkIndex) === item.originalIndex;
 
+                  const isSelectedRow = selectedRowIndex === vItem.index;
+
                   return (
                     <div
                       key={vItem.key}
+                      onClick={() => setSelectedRowIndex(vItem.index)}
                       style={{
                         position: 'absolute',
                         top: 0,
@@ -999,7 +1091,11 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                         height: `${vItem.size}px`,
                         transform: `translateY(${vItem.start}px)`,
                       }}
-                      className="flex border-b border-[var(--border-subtle)]/30"
+                      className={`flex border-b border-[var(--border-subtle)]/30 cursor-pointer ${
+                        isSelectedRow
+                          ? 'ring-1 ring-inset ring-[var(--accent)]/80 bg-[var(--accent-soft)]/35'
+                          : 'hover:bg-[var(--bg-hover)]/40'
+                      }`}
                     >
                       {/* Left */}
                       <div
@@ -1013,7 +1109,10 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                       >
                         <button
                           type="button"
-                          onClick={() => toggleRowBookmark(vItem.index)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleRowBookmark(vItem.index);
+                          }}
                           title="Click để gắn/bỏ Bookmark tại dòng này"
                           className={`w-11 shrink-0 text-right pr-2 select-none text-[11px] border-r border-[var(--border-subtle)]/50 cursor-pointer flex items-center justify-end gap-1 ${
                             bookmarkedRows.has(vItem.index)
@@ -1050,7 +1149,10 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                       </div>
 
                       {/* Center Hunk Merge Gutter */}
-                      <div className="w-10 shrink-0 flex items-center justify-center gap-0.5 border-x border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 select-none">
+                      <div
+                        className="w-10 shrink-0 flex items-center justify-center gap-0.5 border-x border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 select-none"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         {isFirstOfHunk && r.hunkIndex !== null && (
                           <>
                             <button
@@ -1143,9 +1245,11 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                 }
 
                 const line = item.row;
+                const isSelectedRow = selectedRowIndex === vItem.index;
                 return (
                   <div
                     key={vItem.key}
+                    onClick={() => setSelectedRowIndex(vItem.index)}
                     style={{
                       position: 'absolute',
                       top: 0,
@@ -1154,17 +1258,22 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                       height: `${vItem.size}px`,
                       transform: `translateY(${vItem.start}px)`,
                     }}
-                    className={`flex min-w-0 border-b border-[var(--border-subtle)]/30 ${
-                      line.kind === 'added'
-                        ? 'bg-emerald-500/12'
-                        : line.kind === 'removed'
-                          ? 'bg-rose-500/12'
-                          : ''
+                    className={`flex min-w-0 border-b border-[var(--border-subtle)]/30 cursor-pointer ${
+                      isSelectedRow
+                        ? 'ring-1 ring-inset ring-[var(--accent)]/80 bg-[var(--accent-soft)]/35'
+                        : line.kind === 'added'
+                          ? 'bg-emerald-500/12'
+                          : line.kind === 'removed'
+                            ? 'bg-rose-500/12'
+                            : 'hover:bg-[var(--bg-hover)]/40'
                     }`}
                   >
                     <button
                       type="button"
-                      onClick={() => toggleRowBookmark(vItem.index)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleRowBookmark(vItem.index);
+                      }}
                       title="Click để gắn/bỏ Bookmark tại dòng này"
                       className={`w-11 shrink-0 text-right pr-2 select-none text-[11px] border-r border-[var(--border-subtle)]/50 cursor-pointer flex items-center justify-end gap-1 ${
                         bookmarkedRows.has(vItem.index)
@@ -1215,6 +1324,174 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
           </div>
         )}
       </div>
+
+      {/* Beyond Compare Style Bottom Line Details (Top = Left, Bottom = Right) */}
+      {!loading && !error && effectiveStatus === 'ok' && (
+        <div
+          className="shrink-0 border-t flex flex-col"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-strong)',
+          }}
+        >
+          <div
+            className="px-3 py-1 flex items-center justify-between gap-2 text-[11px] border-b"
+            style={{
+              backgroundColor: 'var(--bg-muted)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-semibold text-[var(--text-primary)] shrink-0">
+                Chi tiết dòng
+              </span>
+              {selectedLineDetail ? (
+                <>
+                  <span className="text-sky-400 font-mono tabular-nums shrink-0">
+                    Trái: {selectedLineDetail.leftLine ?? '—'}
+                  </span>
+                  <span className="text-[var(--text-muted)]">|</span>
+                  <span className="text-emerald-400 font-mono tabular-nums shrink-0">
+                    Phải: {selectedLineDetail.rightLine ?? '—'}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[10px] font-medium shrink-0 ${
+                      selectedLineDetail.leftType === 'equal' &&
+                      selectedLineDetail.rightType === 'equal'
+                        ? 'bg-[var(--bg-app)] text-[var(--text-muted)]'
+                        : selectedLineDetail.leftType === 'empty'
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : selectedLineDetail.rightType === 'empty'
+                            ? 'bg-rose-500/15 text-rose-400'
+                            : 'bg-amber-500/15 text-amber-400'
+                    }`}
+                  >
+                    {selectedLineDetail.leftType === 'equal' &&
+                    selectedLineDetail.rightType === 'equal'
+                      ? 'Giống nhau'
+                      : selectedLineDetail.leftType === 'empty'
+                        ? 'Chỉ bên Phải'
+                        : selectedLineDetail.rightType === 'empty'
+                          ? 'Chỉ bên Trái'
+                          : 'Khác nhau'}
+                  </span>
+                </>
+              ) : (
+                <span className="text-[var(--text-muted)] truncate">
+                  Click vào một dòng bất kỳ để đối chiếu chi tiết Trái / Phải theo chiều trên-dưới
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowDetailWhitespace((v) => !v)}
+                title="Hiện/ẩn ký tự khoảng trắng (· cho space, → cho tab)"
+                className={`px-1.5 py-0.5 rounded border text-[11px] font-mono cursor-pointer transition-colors ${
+                  showDetailWhitespace
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                ·
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLineDetail((v) => !v)}
+                title={showLineDetail ? 'Thu gọn khung chi tiết dòng' : 'Mở rộng khung chi tiết dòng'}
+                className="p-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                {showLineDetail ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {showLineDetail && (
+            <div className="overflow-x-auto font-mono-cjk text-[12px] leading-[22px] bg-[var(--bg-app)]">
+              <div className="min-w-max">
+                {/* Top Row: Left */}
+                <div
+                  className={`flex items-stretch border-b border-[var(--border-subtle)]/40 ${
+                    selectedLineDetail?.leftType === 'removed'
+                      ? 'bg-rose-500/12'
+                      : selectedLineDetail?.leftType === 'empty'
+                        ? 'bg-[var(--bg-muted)]/30'
+                        : ''
+                  }`}
+                >
+                  <span className="sticky left-0 z-10 w-16 shrink-0 px-2 py-0.5 text-right select-none text-[11px] border-r border-[var(--border-subtle)]/60 text-sky-400 bg-[var(--bg-surface)]">
+                    L {selectedLineDetail?.leftLine ?? '—'}
+                  </span>
+                  <pre className="whitespace-pre px-2.5 py-0.5">
+                    {!selectedLineDetail ? (
+                      <span className="text-[var(--text-muted)] text-[11px]">
+                        (chưa chọn dòng)
+                      </span>
+                    ) : selectedLineDetail.leftText === null ? (
+                      <span className="text-[var(--text-muted)] text-[11px]">(trống)</span>
+                    ) : selectedDetailInline ? (
+                      renderInlineTokens(
+                        formatWhitespaceTokens(
+                          selectedDetailInline.left,
+                          showDetailWhitespace,
+                        ),
+                        'bg-rose-500/40 text-rose-100 font-semibold',
+                      )
+                    ) : (
+                      formatWhitespaceText(
+                        selectedLineDetail.leftText,
+                        showDetailWhitespace,
+                      )
+                    )}
+                  </pre>
+                </div>
+
+                {/* Bottom Row: Right */}
+                <div
+                  className={`flex items-stretch ${
+                    selectedLineDetail?.rightType === 'added'
+                      ? 'bg-emerald-500/12'
+                      : selectedLineDetail?.rightType === 'empty'
+                        ? 'bg-[var(--bg-muted)]/30'
+                        : ''
+                  }`}
+                >
+                  <span className="sticky left-0 z-10 w-16 shrink-0 px-2 py-0.5 text-right select-none text-[11px] border-r border-[var(--border-subtle)]/60 text-emerald-400 bg-[var(--bg-surface)]">
+                    R {selectedLineDetail?.rightLine ?? '—'}
+                  </span>
+                  <pre className="whitespace-pre px-2.5 py-0.5">
+                    {!selectedLineDetail ? (
+                      <span className="text-[var(--text-muted)] text-[11px]">
+                        (chưa chọn dòng)
+                      </span>
+                    ) : selectedLineDetail.rightText === null ? (
+                      <span className="text-[var(--text-muted)] text-[11px]">(trống)</span>
+                    ) : selectedDetailInline ? (
+                      renderInlineTokens(
+                        formatWhitespaceTokens(
+                          selectedDetailInline.right,
+                          showDetailWhitespace,
+                        ),
+                        'bg-emerald-500/40 text-emerald-100 font-semibold',
+                      )
+                    ) : (
+                      formatWhitespaceText(
+                        selectedLineDetail.rightText,
+                        showDetailWhitespace,
+                      )
+                    )}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

@@ -18,6 +18,8 @@ import {
   History,
   Link2,
   Loader2,
+  Maximize2,
+  Minimize2,
   Pin,
   PinOff,
   Play,
@@ -188,6 +190,9 @@ export const FolderDiffModal: React.FC = () => {
     side: 'left' | 'right';
     entry: FolderDiffEntry;
   } | null>(null);
+
+  // Maximize modal by default so full source diff is visible
+  const [isMaximized, setIsMaximized] = useState(true);
 
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -696,9 +701,17 @@ export const FolderDiffModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-3">
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] ${
+        isMaximized ? 'p-0' : 'p-3'
+      }`}
+    >
       <div
-        className="w-[96vw] max-w-[1600px] h-[92vh] rounded-xl border shadow-2xl flex flex-col overflow-hidden"
+        className={`flex flex-col overflow-hidden shadow-2xl ${
+          isMaximized
+            ? 'w-screen h-screen max-w-none rounded-none border-0'
+            : 'w-[96vw] max-w-[1600px] h-[92vh] rounded-xl border'
+        }`}
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',
@@ -709,7 +722,11 @@ export const FolderDiffModal: React.FC = () => {
           className="shrink-0 px-4 py-2.5 border-b flex items-center justify-between"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
-          <div className="flex items-center gap-2">
+          <div
+            onDoubleClick={() => setIsMaximized((v) => !v)}
+            title="Double-click để phóng to / thu nhỏ"
+            className="flex items-center gap-2 select-none cursor-pointer"
+          >
             <FolderGit2 className="w-4 h-4 text-[var(--accent)]" />
             <div>
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
@@ -888,6 +905,19 @@ export const FolderDiffModal: React.FC = () => {
                 )}
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setIsMaximized((v) => !v)}
+              title={isMaximized ? 'Thu nhỏ cửa sổ' : 'Phóng to toàn màn hình'}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              {isMaximized ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
 
             <button
               type="button"

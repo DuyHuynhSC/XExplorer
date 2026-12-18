@@ -7,6 +7,8 @@ import {
   computeDiffStatsFromLines,
   computeInlineWordDiff,
   extractSideTextFromLines,
+  formatWhitespaceText,
+  formatWhitespaceTokens,
 } from './diffView';
 
 describe('diffView utilities', () => {
@@ -97,6 +99,21 @@ describe('diffView utilities', () => {
       [2, 2],
       [3, 3],
       [4, 4],
+    ]);
+  });
+
+  it('formats whitespace markers for text and inline tokens while preserving changed flags', () => {
+    expect(formatWhitespaceText('  a\tb', false)).toBe('  a\tb');
+    expect(formatWhitespaceText('  a\tb', true)).toBe('··a→   b');
+
+    const tokens = [
+      { text: '  if ', changed: false },
+      { text: 'a b', changed: true },
+    ];
+    expect(formatWhitespaceTokens(tokens, false)).toEqual(tokens);
+    expect(formatWhitespaceTokens(tokens, true)).toEqual([
+      { text: '··if·', changed: false },
+      { text: 'a·b', changed: true },
     ]);
   });
 });
