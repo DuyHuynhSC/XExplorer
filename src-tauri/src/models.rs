@@ -338,6 +338,8 @@ pub struct FolderDiffOptions {
     pub include_hidden: bool,
     pub compare_mode: String, // "content" | "quick"
     pub ignore_patterns: Vec<String>,
+    #[serde(default)]
+    pub fuzzy_match_names: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -352,6 +354,12 @@ pub struct FolderDiffEntry {
     pub right_size: Option<u64>,
     pub left_modified_ms: Option<i64>,
     pub right_modified_ms: Option<i64>,
+    #[serde(default)]
+    pub right_name: Option<String>,
+    #[serde(default)]
+    pub right_rel_path: Option<String>,
+    #[serde(default)]
+    pub fuzzy_score: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -248,6 +248,150 @@ fn status_rank(status: &str) -> u8 {
     }
 }
 
+fn levenshtein_distance(a: &[char], b: &[char]) -> usize {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let m = short.len();
+    if m == 0 {
+        return long.len();
+    }
+    let mut prev: Vec<usize> = (0..=m).collect();
+    let mut curr = vec![0usize; m + 1];
+
+    for (i, &lc) in long.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &sc) in short.iter().enumerate() {
+            let cost = if lc == sc { 0 } else { 1 };
+            curr[j + 1] = (curr[j] + 1).min(prev[j + 1] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+
+    prev[m]
+}
+
+fn normalized_similarity(a: &str, b: &str) -> f64 {
+    let ac: Vec<char> = a.to_lowercase().chars().collect();
+    let bc: Vec<char> = b.to_lowercase().chars().collect();
+    let max_len = ac.len().max(bc.len());
+    if max_len == 0 {
+        return 1.0;
+    }
+    let min_len = ac.len().min(bc.len());
+    if min_len * 10 < max_len * 7 {
+        return 0.0;
+    }
+    let dist = levenshtein_distance(&ac, &bc);
+    1.0 - (dist as f64 / max_len as f64)
+}
+
+fn split_rel_parts(rel_path: &str) -> (Vec<String>, String, String) {
+    let normalized = rel_path.replace('\\', "/");
+    let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return (Vec::new(), String::new(), String::new());
+    }
+    let parents: Vec<String> = parts[..parts.len() - 1]
+        .iter()
+        .map(|s| s.to_lowercase())
+        .collect();
+    let file_name = parts[parts.len() - 1];
+    let (stem, ext) = match file_name.rfind('.') {
+        Some(idx) if idx > 0 => (&file_name[..idx], &file_name[idx + 1..]),
+        _ => (file_name, ""),
+    };
+    (parents, stem.to_lowercase(), ext.to_lowercase())
+}
+
+fn compute_fuzzy_pair_score(left: &ScannedFile, right: &ScannedFile) -> Option<f64> {
+    let (l_parents, l_stem, l_ext) = split_rel_parts(&left.rel_path);
+    let (r_parents, r_stem, r_ext) = split_rel_parts(&right.rel_path);
+
+    if l_parents.len() != r_parents.len() || l_ext != r_ext {
+        return None;
+    }
+
+    let stem_sim = normalized_similarity(&l_stem, &r_stem);
+    if stem_sim < 0.70 {
+        return None;
+    }
+
+    if l_parents.is_empty() {
+        return Some(stem_sim);
+    }
+
+    let mut parent_sum = 0.0;
+    for (lp, rp) in l_parents.iter().zip(r_parents.iter()) {
+        if lp == rp {
+            parent_sum += 1.0;
+        } else {
+            let p_sim = normalized_similarity(lp, rp);
+            if p_sim < 0.70 {
+                return None;
+            }
+            parent_sum += p_sim;
+        }
+    }
+    let avg_parent_sim = parent_sum / l_parents.len() as f64;
+    Some(stem_sim * 0.75 + avg_parent_sim * 0.25)
+}
+
+fn compare_file_pair(
+    lf: &ScannedFile,
+    rf: &ScannedFile,
+    options: &FolderDiffOptions,
+    cancel: &AtomicBool,
+) -> &'static str {
+    let same = if options.compare_mode == "quick" {
+        lf.size == rf.size && (lf.modified_ms - rf.modified_ms).abs() <= 2000
+    } else if lf.size != rf.size {
+        false
+    } else {
+        files_bytes_equal(Path::new(&lf.full_path), Path::new(&rf.full_path), cancel)
+            .unwrap_or(false)
+    };
+    if same {
+        "identical"
+    } else {
+        "modified"
+    }
+}
+
+fn build_diff_entry(
+    rel_path: String,
+    status: &str,
+    l: Option<&ScannedFile>,
+    r: Option<&ScannedFile>,
+    right_name: Option<String>,
+    right_rel_path: Option<String>,
+    fuzzy_score: Option<u8>,
+) -> FolderDiffEntry {
+    let p = Path::new(&rel_path);
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| rel_path.clone());
+    let extension = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+
+    FolderDiffEntry {
+        rel_path,
+        name,
+        extension,
+        status: status.to_string(),
+        left_path: l.map(|x| x.full_path.clone()),
+        right_path: r.map(|x| x.full_path.clone()),
+        left_size: l.map(|x| x.size),
+        right_size: r.map(|x| x.size),
+        left_modified_ms: l.map(|x| x.modified_ms),
+        right_modified_ms: r.map(|x| x.modified_ms),
+        right_name,
+        right_rel_path,
+        fuzzy_score,
+    }
+}
+
 pub fn compare_directories(
     left_dir: &Path,
     right_dir: &Path,
@@ -338,6 +482,9 @@ pub fn compare_directories(
     let mut compared = 0usize;
     let mut cancelled = false;
 
+    let mut unmatched_left: Vec<&ScannedFile> = Vec::new();
+    let mut unmatched_right: Vec<&ScannedFile> = Vec::new();
+
     for key in all_keys {
         if cancel.load(Ordering::Relaxed) {
             cancelled = true;
@@ -346,67 +493,163 @@ pub fn compare_directories(
         let l = left_map.get(&key);
         let r = right_map.get(&key);
 
-        let (rel_path, status) = match (l, r) {
+        match (l, r) {
             (Some(lf), Some(rf)) => {
-                let same = if options.compare_mode == "quick" {
-                    lf.size == rf.size && (lf.modified_ms - rf.modified_ms).abs() <= 2000
-                } else if lf.size != rf.size {
-                    false
-                } else {
-                    files_bytes_equal(Path::new(&lf.full_path), Path::new(&rf.full_path), cancel)
-                        .unwrap_or(false)
-                };
-                if same {
+                let status = compare_file_pair(lf, rf, options, cancel);
+                if status == "identical" {
                     identical += 1;
-                    (lf.rel_path.clone(), "identical")
                 } else {
                     modified += 1;
-                    (lf.rel_path.clone(), "modified")
                 }
+                compared += 1;
+                if compared % 64 == 0 {
+                    progress_cb(FolderDiffProgress {
+                        scanned: total_scanned,
+                        compared,
+                        current_file: lf.rel_path.clone(),
+                        done: false,
+                    });
+                }
+                entries.push(build_diff_entry(
+                    lf.rel_path.clone(),
+                    status,
+                    Some(lf),
+                    Some(rf),
+                    None,
+                    None,
+                    None,
+                ));
             }
-            (Some(lf), None) => {
-                left_only += 1;
-                (lf.rel_path.clone(), "left_only")
-            }
-            (None, Some(rf)) => {
-                right_only += 1;
-                (rf.rel_path.clone(), "right_only")
-            }
+            (Some(lf), None) => unmatched_left.push(lf),
+            (None, Some(rf)) => unmatched_right.push(rf),
             (None, None) => continue,
-        };
+        }
+    }
 
-        compared += 1;
-        if compared % 64 == 0 {
-            progress_cb(FolderDiffProgress {
-                scanned: total_scanned,
-                compared,
-                current_file: rel_path.clone(),
-                done: false,
-            });
+    // Phase 2: Fuzzy match remaining unmatched files if enabled
+    let mut paired_left: HashSet<usize> = HashSet::new();
+    let mut paired_right: HashSet<usize> = HashSet::new();
+
+    if !cancelled && options.fuzzy_match_names && !unmatched_left.is_empty() && !unmatched_right.is_empty() {
+        let mut left_buckets: HashMap<(usize, String), Vec<usize>> = HashMap::new();
+        let mut right_buckets: HashMap<(usize, String), Vec<usize>> = HashMap::new();
+
+        for (li, lf) in unmatched_left.iter().enumerate() {
+            let (parents, _, ext) = split_rel_parts(&lf.rel_path);
+            left_buckets.entry((parents.len(), ext)).or_default().push(li);
+        }
+        for (ri, rf) in unmatched_right.iter().enumerate() {
+            let (parents, _, ext) = split_rel_parts(&rf.rel_path);
+            right_buckets.entry((parents.len(), ext)).or_default().push(ri);
         }
 
-        let p = Path::new(&rel_path);
-        let name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| rel_path.clone());
-        let extension = p
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
+        let mut candidates: Vec<(usize, usize, f64)> = Vec::new();
+        for (bucket_key, l_indices) in &left_buckets {
+            let Some(r_indices) = right_buckets.get(bucket_key) else {
+                continue;
+            };
+            if l_indices.len().saturating_mul(r_indices.len()) > 2_000_000 {
+                continue;
+            }
+            for &li in l_indices {
+                for &ri in r_indices {
+                    if let Some(score) = compute_fuzzy_pair_score(unmatched_left[li], unmatched_right[ri]) {
+                        candidates.push((li, ri, score));
+                    }
+                }
+            }
+        }
 
-        entries.push(FolderDiffEntry {
-            rel_path,
-            name,
-            extension,
-            status: status.to_string(),
-            left_path: l.map(|x| x.full_path.clone()),
-            right_path: r.map(|x| x.full_path.clone()),
-            left_size: l.map(|x| x.size),
-            right_size: r.map(|x| x.size),
-            left_modified_ms: l.map(|x| x.modified_ms),
-            right_modified_ms: r.map(|x| x.modified_ms),
+        candidates.sort_by(|a, b| {
+            b.2.partial_cmp(&a.2)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| unmatched_left[a.0].rel_path.cmp(&unmatched_left[b.0].rel_path))
+                .then_with(|| unmatched_right[a.1].rel_path.cmp(&unmatched_right[b.1].rel_path))
         });
+
+        for (li, ri, score) in candidates {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break;
+            }
+            if paired_left.contains(&li) || paired_right.contains(&ri) {
+                continue;
+            }
+            paired_left.insert(li);
+            paired_right.insert(ri);
+
+            let lf = unmatched_left[li];
+            let rf = unmatched_right[ri];
+            let status = compare_file_pair(lf, rf, options, cancel);
+            if status == "identical" {
+                identical += 1;
+            } else {
+                modified += 1;
+            }
+            compared += 1;
+            if compared % 64 == 0 {
+                progress_cb(FolderDiffProgress {
+                    scanned: total_scanned,
+                    compared,
+                    current_file: lf.rel_path.clone(),
+                    done: false,
+                });
+            }
+
+            let right_base = Path::new(&rf.rel_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| rf.rel_path.clone());
+            let pct = (score * 100.0).round().clamp(0.0, 100.0) as u8;
+
+            entries.push(build_diff_entry(
+                lf.rel_path.clone(),
+                status,
+                Some(lf),
+                Some(rf),
+                Some(right_base),
+                Some(rf.rel_path.clone()),
+                Some(pct),
+            ));
+        }
+    }
+
+    for (li, lf) in unmatched_left.iter().enumerate() {
+        if cancelled {
+            break;
+        }
+        if paired_left.contains(&li) {
+            continue;
+        }
+        left_only += 1;
+        entries.push(build_diff_entry(
+            lf.rel_path.clone(),
+            "left_only",
+            Some(lf),
+            None,
+            None,
+            None,
+            None,
+        ));
+    }
+
+    for (ri, rf) in unmatched_right.iter().enumerate() {
+        if cancelled {
+            break;
+        }
+        if paired_right.contains(&ri) {
+            continue;
+        }
+        right_only += 1;
+        entries.push(build_diff_entry(
+            rf.rel_path.clone(),
+            "right_only",
+            None,
+            Some(rf),
+            None,
+            None,
+            None,
+        ));
     }
 
     entries.sort_by(|a, b| {
@@ -1086,10 +1329,16 @@ pub fn recheck_diff_entry_sync(
     right_dir: &Path,
     rel_path: &str,
     compare_mode: &str,
+    left_path_override: Option<&Path>,
+    right_path_override: Option<&Path>,
 ) -> FolderDiffEntry {
     let rel_os = rel_path.replace('/', "\\");
-    let left_p = left_dir.join(&rel_os);
-    let right_p = right_dir.join(&rel_os);
+    let left_p = left_path_override
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| left_dir.join(&rel_os));
+    let right_p = right_path_override
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| right_dir.join(&rel_os));
 
     let left_meta = fs::metadata(&left_p).ok().filter(|m| m.is_file());
     let right_meta = fs::metadata(&right_p).ok().filter(|m| m.is_file());
@@ -1140,6 +1389,10 @@ pub fn recheck_diff_entry_sync(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| rel_path.to_string());
+    let right_base = right_p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string());
+    let right_name = right_base.filter(|rn| rn != &name);
 
     FolderDiffEntry {
         rel_path: rel_path.to_string(),
@@ -1152,6 +1405,9 @@ pub fn recheck_diff_entry_sync(
         right_size,
         left_modified_ms,
         right_modified_ms,
+        right_name,
+        right_rel_path: None,
+        fuzzy_score: None,
     }
 }
 
@@ -1161,6 +1417,8 @@ pub async fn recheck_diff_entry(
     right_dir: String,
     rel_path: String,
     compare_mode: String,
+    left_path: Option<String>,
+    right_path: Option<String>,
 ) -> Result<FolderDiffEntry, String> {
     tokio::task::spawn_blocking(move || {
         recheck_diff_entry_sync(
@@ -1168,6 +1426,8 @@ pub async fn recheck_diff_entry(
             Path::new(&right_dir),
             &rel_path,
             &compare_mode,
+            left_path.as_deref().map(Path::new),
+            right_path.as_deref().map(Path::new),
         )
     })
     .await
@@ -1222,6 +1482,7 @@ mod tests {
                 "obj".to_string(),
                 "*.pdb".to_string(),
             ],
+            fuzzy_match_names: false,
         };
         let cancel = AtomicBool::new(false);
         let report = compare_directories(&left, &right, &opts, &cancel, |_| {}).unwrap();
@@ -1349,11 +1610,11 @@ mod tests {
         fs::write(left.join("a.txt"), "hello").unwrap();
         fs::write(right.join("a.txt"), "world").unwrap();
 
-        let mod_entry = recheck_diff_entry_sync(&left, &right, "a.txt", "content");
+        let mod_entry = recheck_diff_entry_sync(&left, &right, "a.txt", "content", None, None);
         assert_eq!(mod_entry.status, "modified");
 
         fs::copy(left.join("a.txt"), right.join("a.txt")).unwrap();
-        let same_entry = recheck_diff_entry_sync(&left, &right, "a.txt", "content");
+        let same_entry = recheck_diff_entry_sync(&left, &right, "a.txt", "content", None, None);
         assert_eq!(same_entry.status, "identical");
 
         fs::remove_dir_all(&root).unwrap();
@@ -1407,6 +1668,7 @@ mod tests {
             include_hidden: false,
             compare_mode: "content".to_string(),
             ignore_patterns: vec!["*Records".to_string()],
+            fuzzy_match_names: false,
         };
         let cancel = AtomicBool::new(false);
         let (files, cancelled) = scan_directory_files(&root, &options, &cancel, &|_, _| {});
@@ -1418,6 +1680,69 @@ mod tests {
         );
         assert!(!files.contains_key("app/jucetf1/jucetf1records/assemblyinfo.vb"));
         assert!(!files.contains_key("app/jucetf1/jucetf1records/jucetf1records.vbproj"));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn test_compare_directories_fuzzy_match_names_and_parents() {
+        let root = make_temp_dir("fuzzy_names");
+        let left = root.join("left");
+        let right = root.join("right");
+        fs::create_dir_all(left.join("JUCETF1")).unwrap();
+        fs::create_dir_all(right.join("JUCETU1")).unwrap();
+
+        fs::write(left.join("HINCD_FF1.vb"), "same content").unwrap();
+        fs::write(right.join("HINCD_FU1.Vb"), "same content").unwrap();
+        fs::write(left.join("JDNDT_FF1.vb"), "left code").unwrap();
+        fs::write(right.join("JDNDT_FU1.VB"), "right code").unwrap();
+        fs::write(left.join("JUCETF1/HINCD_FF1.vb"), "nested left").unwrap();
+        fs::write(right.join("JUCETU1/HINCD_FU1.Vb"), "nested right").unwrap();
+        fs::write(left.join("CompletelyDifferent.vb"), "x").unwrap();
+        fs::write(right.join("AnotherUnrelated.vb"), "y").unwrap();
+
+        let opts_off = FolderDiffOptions {
+            recursive: true,
+            include_hidden: true,
+            compare_mode: "content".to_string(),
+            ignore_patterns: vec![],
+            fuzzy_match_names: false,
+        };
+        let cancel = AtomicBool::new(false);
+        let report_off = compare_directories(&left, &right, &opts_off, &cancel, |_| {}).unwrap();
+        assert_eq!(report_off.summary.left_only, 4);
+        assert_eq!(report_off.summary.right_only, 4);
+
+        let opts_on = FolderDiffOptions {
+            fuzzy_match_names: true,
+            ..opts_off
+        };
+        let report_on = compare_directories(&left, &right, &opts_on, &cancel, |_| {}).unwrap();
+        assert_eq!(report_on.summary.identical, 1);
+        assert_eq!(report_on.summary.modified, 2);
+        assert_eq!(report_on.summary.left_only, 1);
+        assert_eq!(report_on.summary.right_only, 1);
+
+        let hincd = report_on
+            .entries
+            .iter()
+            .find(|e| e.rel_path == "HINCD_FF1.vb")
+            .unwrap();
+        assert_eq!(hincd.right_name.as_deref(), Some("HINCD_FU1.Vb"));
+        assert_eq!(hincd.status, "identical");
+        assert!(hincd.fuzzy_score.unwrap_or(0) >= 80);
+
+        let nested = report_on
+            .entries
+            .iter()
+            .find(|e| e.rel_path == "JUCETF1/HINCD_FF1.vb")
+            .unwrap();
+        assert_eq!(nested.right_name.as_deref(), Some("HINCD_FU1.Vb"));
+        assert_eq!(
+            nested.right_rel_path.as_deref(),
+            Some("JUCETU1/HINCD_FU1.Vb")
+        );
+        assert_eq!(nested.status, "modified");
 
         fs::remove_dir_all(&root).unwrap();
     }

@@ -43,7 +43,7 @@ function matchesToken(token: string, targetLower: string): boolean {
 }
 
 export function matchesDiffFileFilter(
-  entry: Pick<FolderDiffEntry, 'name' | 'rel_path'>,
+  entry: Pick<FolderDiffEntry, 'name' | 'rel_path' | 'right_name' | 'right_rel_path'>,
   query: string,
   scope: DiffFileFilterScope,
 ): boolean {
@@ -68,16 +68,22 @@ export function matchesDiffFileFilter(
     }
   }
 
-  const targetLower = (scope === 'name' ? entry.name : entry.rel_path).toLowerCase();
+  const targets: string[] =
+    scope === 'name'
+      ? [entry.name.toLowerCase(), ...(entry.right_name ? [entry.right_name.toLowerCase()] : [])]
+      : [
+          entry.rel_path.toLowerCase(),
+          ...(entry.right_rel_path ? [entry.right_rel_path.toLowerCase()] : []),
+        ];
 
   if (
     includeTokens.length > 0 &&
-    !includeTokens.some((tok) => matchesToken(tok, targetLower))
+    !includeTokens.some((tok) => targets.some((t) => matchesToken(tok, t)))
   ) {
     return false;
   }
 
-  if (excludeTokens.some((tok) => matchesToken(tok, targetLower))) {
+  if (excludeTokens.some((tok) => targets.some((t) => matchesToken(tok, t)))) {
     return false;
   }
 

@@ -126,4 +126,18 @@ describe('FolderDiffModal', () => {
     const toasts = useExplorerStore.getState().toasts;
     expect(toasts.some((t) => t.message.includes('Alt+P'))).toBe(true);
   });
+
+  it('renders and toggles the fuzzy match names checkbox', () => {
+    render(<FolderDiffModal />);
+
+    act(() => {
+      useExplorerStore.getState().openFolderDiff('C:\\A', 'C:\\B');
+    });
+
+    const fuzzyCheckbox = screen.getByLabelText('So sánh tên tương đối') as HTMLInputElement;
+    expect(fuzzyCheckbox.checked).toBe(false);
+
+    fireEvent.click(fuzzyCheckbox);
+    expect(fuzzyCheckbox.checked).toBe(true);
+  });
 });

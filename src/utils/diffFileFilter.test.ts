@@ -80,4 +80,16 @@ describe('diffFileFilter', () => {
       { ext: 'cs', count: 1 },
     ]);
   });
+
+  it('matches right_name and right_rel_path on fuzzy-paired entries', () => {
+    const paired: FolderDiffEntry = {
+      ...makeEntry('JUCETF1/HINCD_FF1.vb'),
+      right_name: 'HINCD_FU1.Vb',
+      right_rel_path: 'JUCETU1/HINCD_FU1.Vb',
+      fuzzy_score: 89,
+    };
+
+    expect(matchesDiffFileFilter(paired, 'HINCD_FU1', 'name')).toBe(true);
+    expect(matchesDiffFileFilter(paired, 'JUCETU1', 'path')).toBe(true);
+  });
 });

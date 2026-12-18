@@ -161,6 +161,7 @@ export const FolderDiffModal: React.FC = () => {
   const [compareMode, setCompareMode] = useState<'content' | 'quick'>('content');
   const [ignoreCommonDirs, setIgnoreCommonDirs] = useState(true);
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
+  const [fuzzyMatchNames, setFuzzyMatchNames] = useState(false);
 
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<FolderDiffProgress | null>(null);
@@ -214,6 +215,7 @@ export const FolderDiffModal: React.FC = () => {
     compareMode: 'content' | 'quick';
     ignoreCommonDirs: boolean;
     ignoreWhitespace: boolean;
+    fuzzyMatchNames: boolean;
   }) => Promise<void>) | null>(null);
 
   useEffect(() => {
@@ -416,6 +418,7 @@ export const FolderDiffModal: React.FC = () => {
       compareMode,
       ignoreCommonDirs,
       ignoreWhitespace,
+      fuzzyMatchNames,
     });
   }, [
     folderDiffOpen,
@@ -428,6 +431,7 @@ export const FolderDiffModal: React.FC = () => {
     compareMode,
     ignoreCommonDirs,
     ignoreWhitespace,
+    fuzzyMatchNames,
   ]);
 
   const openCustomPairTab = useCallback(
@@ -540,6 +544,7 @@ export const FolderDiffModal: React.FC = () => {
     compareMode: 'content' | 'quick';
     ignoreCommonDirs: boolean;
     ignoreWhitespace: boolean;
+    fuzzyMatchNames: boolean;
   }) => {
     if (!isTauri()) return;
     if (!params.left.trim() || !params.right.trim()) {
@@ -564,6 +569,7 @@ export const FolderDiffModal: React.FC = () => {
           include_hidden: params.includeHidden,
           compare_mode: params.compareMode,
           ignore_patterns: params.ignoreCommonDirs ? folderDiffIgnorePatterns : [],
+          fuzzy_match_names: params.fuzzyMatchNames,
         },
       );
       setReport(res);
@@ -586,6 +592,7 @@ export const FolderDiffModal: React.FC = () => {
           compareMode: params.compareMode,
           ignoreCommonDirs: params.ignoreCommonDirs,
           ignoreWhitespace: params.ignoreWhitespace,
+          fuzzyMatchNames: params.fuzzyMatchNames,
           lastComparedAt: Date.now(),
           lastSummary: {
             total: res.summary.total,
@@ -614,6 +621,7 @@ export const FolderDiffModal: React.FC = () => {
       compareMode,
       ignoreCommonDirs,
       ignoreWhitespace,
+      fuzzyMatchNames,
     });
 
   const handleLoadHistoryItem = (item: FolderDiffHistoryItem) => {
@@ -624,6 +632,7 @@ export const FolderDiffModal: React.FC = () => {
     setCompareMode(item.compareMode);
     setIgnoreCommonDirs(item.ignoreCommonDirs);
     setIgnoreWhitespace(item.ignoreWhitespace);
+    setFuzzyMatchNames(Boolean(item.fuzzyMatchNames));
     setHistoryOpen(false);
     runCompareWithParams({
       left: item.leftDir,
@@ -633,6 +642,7 @@ export const FolderDiffModal: React.FC = () => {
       compareMode: item.compareMode,
       ignoreCommonDirs: item.ignoreCommonDirs,
       ignoreWhitespace: item.ignoreWhitespace,
+      fuzzyMatchNames: Boolean(item.fuzzyMatchNames),
     });
   };
 
@@ -753,17 +763,27 @@ export const FolderDiffModal: React.FC = () => {
       triggerRefresh();
       return;
     }
+    const currentEntry = report.entries.find((ent) => ent.rel_path === relPath);
     try {
       const updated = await tauriApi.recheckDiffEntry(
         report.left_dir,
         report.right_dir,
         relPath,
         compareMode,
+        currentEntry?.left_path ?? null,
+        currentEntry?.right_path ?? null,
       );
       setReport((prev) => {
         if (!prev) return prev;
         const nextEntries = prev.entries.map((ent) =>
-          ent.rel_path === relPath ? updated : ent,
+          ent.rel_path === relPath
+            ? {
+                ...updated,
+                right_name: ent.right_name ?? updated.right_name,
+                right_rel_path: ent.right_rel_path ?? updated.right_rel_path,
+                fuzzy_score: ent.fuzzy_score ?? updated.fuzzy_score,
+              }
+            : ent,
         );
         return {
           ...prev,
@@ -1225,6 +1245,17 @@ export const FolderDiffModal: React.FC = () => {
                 />
                 <span>Bỏ qua khoảng trắng</span>
               </label>
+              <label
+                className="flex items-center gap-1.5 cursor-pointer"
+                title="Tự động ghép cặp tệp có tên hoặc thư mục cha tương đối giống nhau (VD: JUCETF1\\HINCD_FF1.vb ↔ JUCETU1\\HINCD_FU1.Vb)"
+              >
+                <input
+                  type="checkbox"
+                  checked={fuzzyMatchNames}
+                  onChange={(e) => setFuzzyMatchNames(e.target.checked)}
+                />
+                <span>So sánh tên tương đối</span>
+              </label>
               <div className="relative flex items-center gap-1">
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -1417,7 +1448,9 @@ export const FolderDiffModal: React.FC = () => {
               const entry = customEntry ?? report.entries.find((e) => e.rel_path === relPath);
               const fileName = customEntry
                 ? customEntry.name
-                : relPath.split('/').pop() || relPath;
+                : entry?.right_name && entry.right_name !== entry.name
+                  ? `${entry.name} ↔ ${entry.right_name}`
+                  : relPath.split('/').pop() || relPath;
               const isActive = activeTab === relPath;
               return (
                 <div
@@ -1426,7 +1459,9 @@ export const FolderDiffModal: React.FC = () => {
                   title={
                     customEntry
                       ? `${customEntry.left_path || ''}\n↔\n${customEntry.right_path || ''}`
-                      : relPath
+                      : entry?.right_rel_path
+                        ? `${relPath}\n↔\n${entry.right_rel_path}`
+                        : relPath
                   }
                   className={`flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 rounded-t-md text-xs border-x border-t cursor-pointer shrink-0 max-w-[240px] transition-colors ${
                     isActive
@@ -2276,8 +2311,16 @@ export const FolderDiffModal: React.FC = () => {
                                   className={`truncate ${rightTextColor}`}
                                   title={item.right_path}
                                 >
-                                  {row.node.name}
+                                  {item.right_name ?? row.node.name}
                                 </span>
+                                {item.fuzzy_score != null && (
+                                  <span
+                                    title={`Ghép tên tương đối (~${item.fuzzy_score}%): ${item.rel_path} ↔ ${item.right_rel_path ?? item.rel_path}`}
+                                    className="px-1 py-0.2 rounded bg-violet-500/15 border border-violet-500/35 text-[10px] text-violet-300 font-mono shrink-0"
+                                  >
+                                    ≈
+                                  </span>
+                                )}
                               </div>
                               <span
                                 className={`text-right pr-2 text-[11px] tabular-nums ${

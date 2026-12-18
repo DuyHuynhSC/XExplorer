@@ -448,6 +448,7 @@ export interface FolderDiffOptions {
   include_hidden: boolean;
   compare_mode: 'content' | 'quick';
   ignore_patterns: string[];
+  fuzzy_match_names?: boolean;
 }
 
 export interface FolderDiffEntry {
@@ -461,6 +462,9 @@ export interface FolderDiffEntry {
   right_size: number | null;
   left_modified_ms: number | null;
   right_modified_ms: number | null;
+  right_name?: string | null;
+  right_rel_path?: string | null;
+  fuzzy_score?: number | null;
 }
 
 export interface FolderDiffSummary {
@@ -533,6 +537,7 @@ export interface FolderDiffHistoryItem {
   compareMode: 'content' | 'quick';
   ignoreCommonDirs: boolean;
   ignoreWhitespace: boolean;
+  fuzzyMatchNames?: boolean;
   pinned: boolean;
   lastComparedAt: number;
   lastSummary?: {

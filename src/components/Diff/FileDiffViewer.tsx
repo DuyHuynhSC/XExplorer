@@ -122,7 +122,14 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
 
   const isCustomPair = entry ? isCustomPairTabKey(entry.rel_path) : false;
-  const displayLabel = entry ? (isCustomPair ? entry.name : entry.rel_path) : '';
+  const isFuzzyPair = Boolean(!isCustomPair && entry?.right_name && entry.right_name !== entry.name);
+  const displayLabel = entry
+    ? isCustomPair
+      ? entry.name
+      : isFuzzyPair
+        ? `${entry.name} ↔ ${entry.right_name}`
+        : entry.rel_path
+    : '';
 
   const langInfo = useMemo(
     () => (entry ? resolveHighlightLanguage(entry.extension) : null),
@@ -780,6 +787,14 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
           {isCustomPair && (
             <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/40 text-[10px] text-violet-300 font-medium shrink-0">
               Ghép cặp
+            </span>
+          )}
+          {isFuzzyPair && entry.fuzzy_score != null && (
+            <span
+              title={`${entry.rel_path} ↔ ${entry.right_rel_path ?? entry.rel_path}`}
+              className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/40 text-[10px] text-violet-300 font-medium shrink-0"
+            >
+              ≈ {entry.fuzzy_score}%
             </span>
           )}
           {dirtyLeft && (

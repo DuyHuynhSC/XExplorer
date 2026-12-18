@@ -268,11 +268,15 @@ export const tauriApi = {
     rightDir: string,
     relPath: string,
     compareMode: string,
+    leftPath?: string | null,
+    rightPath?: string | null,
   ) =>
     invoke<FolderDiffEntry>('recheck_diff_entry', {
       leftDir,
       rightDir,
       relPath,
       compareMode,
+      leftPath: leftPath ?? null,
+      rightPath: rightPath ?? null,
     }),
 };
