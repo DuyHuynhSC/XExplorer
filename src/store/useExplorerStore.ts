@@ -251,6 +251,7 @@ interface ExplorerStore {
     name: string,
     options?: { color?: string; icon?: WorkspaceIconId },
   ) => void;
+  saveCurrentWorkspace: () => void;
   loadWorkspace: (id: string) => void;
   updateWorkspaceMeta: (
     id: string,
@@ -328,23 +329,6 @@ function scheduleSaveSession(state: ExplorerStore) {
       showGridLines: current.showGridLines,
     };
     tauriApi.saveAppData('session', JSON.stringify(payload)).catch(() => {});
-
-    if (current.activeWorkspaceId) {
-      const hasActive = current.workspaces.some((w) => w.id === current.activeWorkspaceId);
-      if (hasActive) {
-        useExplorerStore.setState((s) => {
-          const target = s.workspaces.find((w) => w.id === s.activeWorkspaceId);
-          if (target) {
-            target.layoutTree = cloneLayoutTree(s.layoutTree);
-            target.activePaneId = s.activePaneId;
-            target.updatedAt = Date.now();
-          }
-        });
-        tauriApi
-          .saveAppData('workspaces', JSON.stringify(useExplorerStore.getState().workspaces))
-          .catch(() => {});
-      }
-    }
   }, 500);
 }
 
@@ -1133,14 +1117,6 @@ export const useExplorerStore = create<ExplorerStore>()(
       if (!trimmed) return;
       const now = Date.now();
       set((s) => {
-        if (s.activeWorkspaceId) {
-          const prev = s.workspaces.find((w) => w.id === s.activeWorkspaceId);
-          if (prev) {
-            prev.layoutTree = cloneLayoutTree(s.layoutTree);
-            prev.activePaneId = s.activePaneId;
-            prev.updatedAt = now;
-          }
-        }
         const clonedTree = cloneLayoutTree(s.layoutTree);
         const ws: WorkspaceConfig = {
           id: genId('ws'),
@@ -1166,28 +1142,36 @@ export const useExplorerStore = create<ExplorerStore>()(
       get().pushToast('success', `Đã lưu Workspace "${trimmed}"`);
     },
 
+    saveCurrentWorkspace: () => {
+      const activeId = get().activeWorkspaceId;
+      if (!activeId) return;
+      let savedName = '';
+      const now = Date.now();
+      set((s) => {
+        const ws = s.workspaces.find((w) => w.id === activeId);
+        if (!ws) return;
+        ws.layoutTree = cloneLayoutTree(s.layoutTree);
+        ws.activePaneId = s.activePaneId;
+        ws.updatedAt = now;
+        savedName = ws.name;
+      });
+      if (!savedName) return;
+      if (isTauri()) {
+        tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
+      }
+      get().pushToast('success', `Đã lưu thay đổi vào Workspace "${savedName}"`);
+    },
+
     loadWorkspace: (id) => {
       const targetExists = get().workspaces.some((w) => w.id === id);
       if (!targetExists) return;
-      const now = Date.now();
       set((s) => {
-        if (s.activeWorkspaceId && s.activeWorkspaceId !== id) {
-          const prev = s.workspaces.find((w) => w.id === s.activeWorkspaceId);
-          if (prev) {
-            prev.layoutTree = cloneLayoutTree(s.layoutTree);
-            prev.activePaneId = s.activePaneId;
-            prev.updatedAt = now;
-          }
-        }
         const ws = s.workspaces.find((w) => w.id === id);
         if (!ws) return;
         s.layoutTree = cloneLayoutTree(ws.layoutTree);
         s.activePaneId = ws.activePaneId;
         s.activeWorkspaceId = ws.id;
       });
-      if (isTauri()) {
-        tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
-      }
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
     },
@@ -1218,9 +1202,8 @@ export const useExplorerStore = create<ExplorerStore>()(
         if (idx === -1) return;
         const orig = s.workspaces[idx];
         const now = Date.now();
-        const isLive = s.activeWorkspaceId === orig.id;
-        const treeToClone = isLive ? s.layoutTree : orig.layoutTree;
-        const paneIdToUse = isLive ? s.activePaneId : orig.activePaneId;
+        const treeToClone = orig.layoutTree;
+        const paneIdToUse = orig.activePaneId;
         const cloned: WorkspaceConfig = {
           id: genId('ws'),
           name: copyName,

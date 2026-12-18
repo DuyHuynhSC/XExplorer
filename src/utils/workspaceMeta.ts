@@ -55,3 +55,33 @@ export function getWorkspaceCounts(tree: LayoutNode): { panes: number; tabs: num
   const tabs = panes.reduce((acc, p) => acc + p.tabs.length, 0);
   return { panes: panes.length, tabs };
 }
+
+function stripTransientLayoutState(node: LayoutNode): LayoutNode {
+  if (node.type === 'pane') {
+    return {
+      ...node,
+      tabs: node.tabs.map((tab) => ({
+        ...tab,
+        selectedPaths: [],
+      })),
+    };
+  }
+  return {
+    ...node,
+    first: stripTransientLayoutState(node.first),
+    second: stripTransientLayoutState(node.second),
+  };
+}
+
+export function isWorkspaceDirty(
+  ws: WorkspaceConfig | null | undefined,
+  currentLayoutTree: LayoutNode,
+  currentActivePaneId: string,
+): boolean {
+  if (!ws) return false;
+  if (ws.activePaneId !== currentActivePaneId) return true;
+  return (
+    JSON.stringify(stripTransientLayoutState(ws.layoutTree)) !==
+    JSON.stringify(stripTransientLayoutState(currentLayoutTree))
+  );
+}

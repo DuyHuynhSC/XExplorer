@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   Bookmark,
@@ -25,6 +25,7 @@ import {
   Plus,
   RotateCcw,
   Rows2,
+  Save,
   Sparkles,
   Square,
   Sun,
@@ -38,6 +39,7 @@ import {
   DEFAULT_WORKSPACE_COLOR,
   DEFAULT_WORKSPACE_ICON,
   getWorkspaceCounts,
+  isWorkspaceDirty,
   WORKSPACE_COLORS,
   WORKSPACE_ICONS,
 } from '../../utils/workspaceMeta';
@@ -75,9 +77,12 @@ export const Toolbar: React.FC = () => {
     showGridLines,
     toggleGridLines,
     applyLayoutPreset,
+    layoutTree,
+    activePaneId,
     workspaces,
     activeWorkspaceId,
     saveWorkspace,
+    saveCurrentWorkspace,
     loadWorkspace,
     updateWorkspaceMeta,
     duplicateWorkspace,
@@ -110,6 +115,10 @@ export const Toolbar: React.FC = () => {
   }, [wsOpen]);
 
   const activeWs = workspaces.find((w) => w.id === activeWorkspaceId) || null;
+  const activeWsDirty = useMemo(
+    () => (activeWs ? isWorkspaceDirty(activeWs, layoutTree, activePaneId) : false),
+    [activeWs, layoutTree, activePaneId],
+  );
 
   const handleSaveWs = (e: React.FormEvent) => {
     e.preventDefault();
@@ -187,10 +196,39 @@ export const Toolbar: React.FC = () => {
 
       {/* Right: Workspaces, Preview & Theme */}
       <div className="flex items-center gap-1.5 relative">
+        {activeWs && (
+          <button
+            type="button"
+            onClick={saveCurrentWorkspace}
+            title={
+              activeWsDirty
+                ? `Lưu thay đổi vào Workspace "${activeWs.name}"`
+                : `Workspace "${activeWs.name}" chưa có thay đổi (bấm để lưu lại)`
+            }
+            aria-label="Lưu Workspace hiện tại"
+            className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border cursor-pointer transition-colors duration-150 ${
+              activeWsDirty
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-slate-950'
+                : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Lưu</span>
+            {activeWsDirty && (
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+            )}
+          </button>
+        )}
+
         <div className="relative" ref={wsPopoverRef}>
           <button
             type="button"
             onClick={() => setWsOpen((v) => !v)}
+            title={
+              activeWs && activeWsDirty
+                ? `Workspace "${activeWs.name}" có thay đổi chưa lưu`
+                : 'Quản lý Workspaces'
+            }
             className="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
           >
             {activeWs ? (
@@ -205,8 +243,14 @@ export const Toolbar: React.FC = () => {
             <span className="max-w-28 truncate">{activeWs?.name || 'Workspaces'}</span>
             {activeWs && (
               <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: activeWs.color || DEFAULT_WORKSPACE_COLOR }}
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  activeWsDirty ? 'bg-amber-400' : ''
+                }`}
+                style={
+                  activeWsDirty
+                    ? undefined
+                    : { backgroundColor: activeWs.color || DEFAULT_WORKSPACE_COLOR }
+                }
               />
             )}
           </button>
@@ -224,7 +268,7 @@ export const Toolbar: React.FC = () => {
                   Workspaces ({workspaces.length})
                 </span>
                 <span className="text-[0.625rem] text-[var(--text-muted)]">
-                  Tự động đồng bộ tab & panel
+                  Lưu thủ công tab & panel
                 </span>
               </div>
 
@@ -402,6 +446,20 @@ export const Toolbar: React.FC = () => {
                             </button>
 
                             <div className="flex items-center gap-0.5 shrink-0">
+                              {isActive && (
+                                <button
+                                  type="button"
+                                  onClick={() => saveCurrentWorkspace()}
+                                  title="Lưu trạng thái tab/panel hiện tại vào Workspace này"
+                                  className={`p-1 rounded hover:bg-[var(--bg-active)] cursor-pointer ${
+                                    activeWsDirty
+                                      ? 'text-[var(--accent)]'
+                                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  <Save className="w-3 h-3" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => startEditWs(ws.id, ws.name, ws.color, ws.icon)}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Download,
   FileText,
@@ -20,7 +20,11 @@ import { useExplorerStore } from '../../store/useExplorerStore';
 import type { DriveInfo, QuickAccessItem } from '../../types/explorer';
 import { formatBytes, isUncServerRoot, normalizeInputPath } from '../../utils/format';
 import { findPane } from '../../utils/layoutTree';
-import { DEFAULT_WORKSPACE_COLOR, getWorkspaceCounts } from '../../utils/workspaceMeta';
+import {
+  DEFAULT_WORKSPACE_COLOR,
+  getWorkspaceCounts,
+  isWorkspaceDirty,
+} from '../../utils/workspaceMeta';
 import { WorkspaceIcon } from '../Common/WorkspaceIcon';
 
 function renderQuickIcon(icon: string) {
@@ -67,6 +71,12 @@ export const Sidebar: React.FC = () => {
   const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [refreshingDrives, setRefreshingDrives] = useState(false);
+
+  const activeWs = workspaces.find((w) => w.id === activeWorkspaceId) || null;
+  const activeWsDirty = useMemo(
+    () => (activeWs ? isWorkspaceDirty(activeWs, layoutTree, activePaneId) : false),
+    [activeWs, layoutTree, activePaneId],
+  );
 
   const loadDrives = () => {
     if (!isTauri()) return;
@@ -392,6 +402,12 @@ export const Sidebar: React.FC = () => {
                       className="w-3.5 h-3.5 shrink-0"
                     />
                     <span className="truncate">{ws.name}</span>
+                    {isActive && activeWsDirty && (
+                      <span
+                        title="Có thay đổi chưa lưu"
+                        className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                      />
+                    )}
                   </div>
                   <span className="text-[0.625rem] font-mono-tabular text-[var(--text-muted)] shrink-0">
                     {counts.panes}P·{counts.tabs}T

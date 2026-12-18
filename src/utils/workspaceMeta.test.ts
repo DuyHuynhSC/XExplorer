@@ -6,6 +6,7 @@ import {
   DEFAULT_WORKSPACE_COLOR,
   DEFAULT_WORKSPACE_ICON,
   getWorkspaceCounts,
+  isWorkspaceDirty,
   normalizeWorkspace,
 } from './workspaceMeta';
 
@@ -39,7 +40,7 @@ describe('workspaceMeta & Live Workspace store', () => {
     expect(getWorkspaceCounts(normalized.layoutTree)).toEqual({ panes: 2, tabs: 2 });
   });
 
-  it('preserves live layout changes when switching between workspaces and supports snapshot restore', () => {
+  it('does not auto-save tab changes on workspace switch and saves only when saveCurrentWorkspace is called', () => {
     const store = useExplorerStore.getState();
 
     // Create Workspace A with 1 pane / 1 tab
@@ -47,33 +48,81 @@ describe('workspaceMeta & Live Workspace store', () => {
     const wsAId = useExplorerStore.getState().activeWorkspaceId!;
     expect(wsAId).toBeTruthy();
 
-    // Mutate Workspace A live: open a second tab
+    const getWsA = () =>
+      useExplorerStore.getState().workspaces.find((w) => w.id === wsAId)!;
+
+    expect(
+      isWorkspaceDirty(
+        getWsA(),
+        useExplorerStore.getState().layoutTree,
+        useExplorerStore.getState().activePaneId,
+      ),
+    ).toBe(false);
+
+    // Selecting files alone should NOT mark workspace dirty
     const paneA = useExplorerStore.getState().activePaneId;
+    const firstTabId = getAllPanes(useExplorerStore.getState().layoutTree)[0].activeTabId;
+    useExplorerStore.getState().setSelectedPaths(paneA, firstTabId, ['C:\\foo.txt']);
+    expect(
+      isWorkspaceDirty(
+        getWsA(),
+        useExplorerStore.getState().layoutTree,
+        useExplorerStore.getState().activePaneId,
+      ),
+    ).toBe(false);
+
+    // Mutate Workspace A live: open a second tab -> becomes dirty
     useExplorerStore.getState().openTab(paneA, 'D:\\Projects');
     expect(getWorkspaceCounts(useExplorerStore.getState().layoutTree).tabs).toBe(2);
+    expect(
+      isWorkspaceDirty(
+        getWsA(),
+        useExplorerStore.getState().layoutTree,
+        useExplorerStore.getState().activePaneId,
+      ),
+    ).toBe(true);
 
-    // Create Workspace B (flushes WS A live state before switching)
+    // Create Workspace B WITHOUT calling saveCurrentWorkspace -> Workspace A must remain 1 pane / 1 tab
     useExplorerStore.getState().saveWorkspace('Media', { color: '#F43F5E', icon: 'sparkles' });
     const wsBId = useExplorerStore.getState().activeWorkspaceId!;
     expect(wsBId).not.toBe(wsAId);
 
-    // Mutate Workspace B: apply quad layout (4 panes / 4 tabs)
-    useExplorerStore.getState().applyLayoutPreset('quad');
-    expect(getWorkspaceCounts(useExplorerStore.getState().layoutTree).panes).toBe(4);
+    // Switch back to Workspace A -> still 1 tab (unsaved change was not auto-saved)
+    useExplorerStore.getState().loadWorkspace(wsAId);
+    expect(getWorkspaceCounts(useExplorerStore.getState().layoutTree)).toEqual({
+      panes: 1,
+      tabs: 1,
+    });
 
-    // Switch back to Workspace A -> must still have 2 tabs!
+    // Open a second tab on Workspace A and explicitly save it
+    const reloadedPaneA = useExplorerStore.getState().activePaneId;
+    useExplorerStore.getState().openTab(reloadedPaneA, 'D:\\Projects');
+    expect(
+      isWorkspaceDirty(
+        getWsA(),
+        useExplorerStore.getState().layoutTree,
+        useExplorerStore.getState().activePaneId,
+      ),
+    ).toBe(true);
+
+    useExplorerStore.getState().saveCurrentWorkspace();
+    expect(
+      isWorkspaceDirty(
+        getWsA(),
+        useExplorerStore.getState().layoutTree,
+        useExplorerStore.getState().activePaneId,
+      ),
+    ).toBe(false);
+
+    // Switch to Workspace B and back to Workspace A -> 2 tabs are persisted
+    useExplorerStore.getState().loadWorkspace(wsBId);
     useExplorerStore.getState().loadWorkspace(wsAId);
     expect(getWorkspaceCounts(useExplorerStore.getState().layoutTree)).toEqual({
       panes: 1,
       tabs: 2,
     });
 
-    // Switch back to Workspace B -> must still have 4 panes!
-    useExplorerStore.getState().loadWorkspace(wsBId);
-    expect(getWorkspaceCounts(useExplorerStore.getState().layoutTree).panes).toBe(4);
-
     // Restore Workspace A to its initial baseline snapshot (1 pane / 1 tab)
-    useExplorerStore.getState().loadWorkspace(wsAId);
     useExplorerStore.getState().restoreWorkspaceSnapshot(wsAId);
     expect(getWorkspaceCounts(useExplorerStore.getState().layoutTree)).toEqual({
       panes: 1,
@@ -84,10 +133,7 @@ describe('workspaceMeta & Live Workspace store', () => {
     const paneAfterRestore = getAllPanes(useExplorerStore.getState().layoutTree)[0].id;
     useExplorerStore.getState().openTab(paneAfterRestore, 'E:\\Docs');
     useExplorerStore.getState().saveWorkspaceSnapshot(wsAId);
-    const updatedWsA = useExplorerStore
-      .getState()
-      .workspaces.find((w) => w.id === wsAId)!;
-    expect(getWorkspaceCounts(updatedWsA.snapshot!.layoutTree).tabs).toBe(2);
+    expect(getWorkspaceCounts(getWsA().snapshot!.layoutTree).tabs).toBe(2);
   });
 
   it('supports updateWorkspaceMeta, duplicateWorkspace, and reorderWorkspace', () => {
