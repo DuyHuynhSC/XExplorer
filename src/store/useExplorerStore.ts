@@ -179,6 +179,9 @@ interface ExplorerStore {
   aiSettingsOpen: boolean;
   aiDiffOpen: boolean;
   aiDiffPresetPaths: { pathA: string; pathB: string } | null;
+  batchRenameOpen: boolean;
+  batchRenamePaths: string[];
+  systemSettingsOpen: boolean;
   folderDiffOpen: boolean;
   folderDiffLeft: string;
   folderDiffRight: string;
@@ -284,6 +287,10 @@ interface ExplorerStore {
   closeAiSettings: () => void;
   openAiDiff: (pathA?: string, pathB?: string) => void;
   closeAiDiff: () => void;
+  openBatchRename: (paths: string[]) => void;
+  closeBatchRename: () => void;
+  openSystemSettings: () => void;
+  closeSystemSettings: () => void;
   openFolderDiff: (left?: string, right?: string, options?: { autoRun?: boolean }) => void;
   closeFolderDiff: () => void;
   setFolderComparePendingLeft: (path: string | null) => void;
@@ -382,6 +389,9 @@ export const useExplorerStore = create<ExplorerStore>()(
     aiSettingsOpen: false,
     aiDiffOpen: false,
     aiDiffPresetPaths: null,
+    batchRenameOpen: false,
+    batchRenamePaths: [],
+    systemSettingsOpen: false,
     folderDiffOpen: false,
     folderDiffLeft: '',
     folderDiffRight: '',
@@ -1465,6 +1475,33 @@ export const useExplorerStore = create<ExplorerStore>()(
       set((s) => {
         s.aiDiffOpen = false;
         s.aiDiffPresetPaths = null;
+      });
+    },
+
+    openBatchRename: (paths) => {
+      if (paths.length === 0) return;
+      set((s) => {
+        s.batchRenamePaths = [...paths];
+        s.batchRenameOpen = true;
+      });
+    },
+
+    closeBatchRename: () => {
+      set((s) => {
+        s.batchRenameOpen = false;
+        s.batchRenamePaths = [];
+      });
+    },
+
+    openSystemSettings: () => {
+      set((s) => {
+        s.systemSettingsOpen = true;
+      });
+    },
+
+    closeSystemSettings: () => {
+      set((s) => {
+        s.systemSettingsOpen = false;
       });
     },
 

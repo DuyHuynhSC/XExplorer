@@ -1160,6 +1160,78 @@ pub fn rename_item(old_path: String, new_name: String) -> Result<String, String>
     Ok(new_path.to_string_lossy().to_string())
 }
 
+pub fn batch_rename_items_sync(
+    items: Vec<crate::models::BatchRenameEntry>,
+) -> crate::models::BatchRenameResult {
+    use std::path::PathBuf;
+    let mut renamed = Vec::new();
+    let mut failed = Vec::new();
+    let mut staged: Vec<(String, PathBuf, PathBuf)> = Vec::new();
+    let ts = chrono::Utc::now().timestamp_millis();
+
+    for (idx, entry) in items.into_iter().enumerate() {
+        let trimmed = entry.new_name.trim();
+        if trimmed.is_empty() {
+            failed.push((entry.old_path, "Tên mới không được để trống".to_string()));
+            continue;
+        }
+        let old_p = Path::new(&entry.old_path);
+        if !old_p.exists() {
+            failed.push((entry.old_path, "Tệp/thư mục không tồn tại".to_string()));
+            continue;
+        }
+        let Some(parent) = old_p.parent() else {
+            failed.push((entry.old_path, "Không xác định được thư mục cha".to_string()));
+            continue;
+        };
+        let final_p = parent.join(trimmed);
+        if old_p == final_p {
+            continue;
+        }
+        let temp_name = format!(".__xexp_ren_{}_{}", idx, ts);
+        let temp_p = parent.join(temp_name);
+        match fs::rename(old_p, &temp_p) {
+            Ok(()) => staged.push((entry.old_path, temp_p, final_p)),
+            Err(e) => failed.push((entry.old_path, format!("Lỗi đổi tên tạm: {}", e))),
+        }
+    }
+
+    for (old_str, temp_p, final_p) in staged {
+        if final_p.exists() {
+            let _ = fs::rename(&temp_p, Path::new(&old_str));
+            failed.push((
+                old_str,
+                format!(
+                    "Đã tồn tại mục '{}'",
+                    final_p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                ),
+            ));
+            continue;
+        }
+        match fs::rename(&temp_p, &final_p) {
+            Ok(()) => renamed.push((old_str, final_p.to_string_lossy().to_string())),
+            Err(e) => {
+                let _ = fs::rename(&temp_p, Path::new(&old_str));
+                failed.push((old_str, format!("Lỗi đổi tên: {}", e)));
+            }
+        }
+    }
+
+    crate::models::BatchRenameResult { renamed, failed }
+}
+
+#[tauri::command]
+pub async fn batch_rename_items(
+    items: Vec<crate::models::BatchRenameEntry>,
+) -> Result<crate::models::BatchRenameResult, String> {
+    tokio::task::spawn_blocking(move || batch_rename_items_sync(items))
+        .await
+        .map_err(|e| format!("Lỗi đổi tên hàng loạt: {}", e))
+}
+
 #[tauri::command]
 pub fn create_folder(parent_dir: String, name: String) -> Result<String, String> {
     let trimmed = name.trim();
@@ -1501,5 +1573,32 @@ mod tests {
         );
         assert_eq!(parse_unc_server_root("\\\\172.16.2.123\\Shared"), None);
         assert_eq!(parse_unc_server_root("C:\\Users"), None);
+    }
+
+    #[test]
+    fn test_batch_rename_swap_and_numbering() {
+        let root = make_temp_dir("batch_rename");
+        let a = root.join("a.txt");
+        let b = root.join("b.txt");
+        fs::write(&a, "alpha").unwrap();
+        fs::write(&b, "beta").unwrap();
+
+        let res = batch_rename_items_sync(vec![
+            crate::models::BatchRenameEntry {
+                old_path: a.to_string_lossy().to_string(),
+                new_name: "b.txt".to_string(),
+            },
+            crate::models::BatchRenameEntry {
+                old_path: b.to_string_lossy().to_string(),
+                new_name: "a.txt".to_string(),
+            },
+        ]);
+
+        assert_eq!(res.renamed.len(), 2);
+        assert!(res.failed.is_empty());
+        assert_eq!(fs::read_to_string(&a).unwrap(), "beta");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "alpha");
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

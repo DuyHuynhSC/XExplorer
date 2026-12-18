@@ -1,6 +1,9 @@
 import React from 'react';
+import { save } from '@tauri-apps/plugin-dialog';
 import {
   Copy,
+  FileArchive,
+  FileEdit,
   FolderGit2,
   FolderOpen,
   Info,
@@ -12,6 +15,7 @@ import {
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { FolderCompareMenuPlan } from '../../utils/folderCompareContext';
+import { getBaseName, getParentPath } from '../../utils/format';
 
 interface FileContextMenuProps {
   x: number;
@@ -40,7 +44,51 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
   onCompareFolders,
   onSelectCompareLeft,
 }) => {
-  const { setClipboard, pushToast } = useExplorerStore();
+  const { setClipboard, pushToast, openBatchRename } = useExplorerStore();
+  const singleZipPath =
+    paths.length === 1 && paths[0].toLowerCase().endsWith('.zip') ? paths[0] : null;
+
+  const handleCompressZip = async () => {
+    onClose();
+    if (!isTauri() || paths.length === 0) return;
+    const parent = getParentPath(paths[0]) || 'C:\\';
+    const baseName =
+      paths.length === 1
+        ? getBaseName(paths[0]).replace(/\.[^/.]+$/, '')
+        : getBaseName(parent) || 'archive';
+    const chosen = await save({
+      defaultPath: `${parent.replace(/[\\/]+$/, '')}\\${baseName}.zip`,
+      filters: [{ name: 'ZIP Archive', extensions: ['zip'] }],
+    });
+    if (!chosen) return;
+    try {
+      await tauriApi.compressToZip(paths, chosen);
+      pushToast('success', `Đã nén thành ${getBaseName(chosen)}`);
+      onRefresh();
+    } catch (err) {
+      pushToast('error', String(err));
+    }
+  };
+
+  const handleExtractZip = async (intoSubfolder: boolean) => {
+    onClose();
+    if (!isTauri() || !singleZipPath) return;
+    const parent = getParentPath(singleZipPath) || 'C:\\';
+    const stem = getBaseName(singleZipPath).replace(/\.zip$/i, '');
+    const destDir = intoSubfolder
+      ? `${parent.replace(/[\\/]+$/, '')}\\${stem}`
+      : parent;
+    try {
+      await tauriApi.extractZip(singleZipPath, destDir);
+      pushToast(
+        'success',
+        intoSubfolder ? `Đã giải nén vào thư mục "${stem}"` : 'Đã giải nén tại chỗ',
+      );
+      onRefresh();
+    } catch (err) {
+      pushToast('error', String(err));
+    }
+  };
 
   const handleCopy = () => {
     setClipboard({ mode: 'copy', paths });
@@ -145,6 +193,47 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
             <Tag className="w-3.5 h-3.5" />
             Gắn Tag màu... (1-9)
           </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            openBatchRename(paths);
+          }}
+          className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer text-amber-400"
+        >
+          <FileEdit className="w-3.5 h-3.5" />
+          Đổi tên hàng loạt...
+        </button>
+        <button
+          type="button"
+          onClick={handleCompressZip}
+          className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer text-emerald-400"
+        >
+          <FileArchive className="w-3.5 h-3.5" />
+          Nén thành .zip...
+        </button>
+        {singleZipPath && (
+          <>
+            <button
+              type="button"
+              onClick={() => handleExtractZip(false)}
+              className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <FileArchive className="w-3.5 h-3.5 text-sky-400" />
+              Giải nén tại đây
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExtractZip(true)}
+              className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer truncate"
+            >
+              <FileArchive className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span className="truncate">
+                Giải nén vào "{getBaseName(singleZipPath).replace(/\.zip$/i, '')}\"
+              </span>
+            </button>
+          </>
         )}
         <button
           type="button"

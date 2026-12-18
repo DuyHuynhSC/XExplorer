@@ -333,6 +333,15 @@ pub struct AiFilterSuggestion {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowsIntegrationStatus {
+    pub autostart_enabled: bool,
+    pub explorer_context_menu_enabled: bool,
+    pub global_hotkey_enabled: bool,
+    pub global_hotkey: String,
+    pub exe_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FolderDiffOptions {
     pub recursive: bool,
     pub include_hidden: bool,
@@ -422,6 +431,20 @@ pub struct SyncDiffItem {
     pub rel_path: String,
     pub src_path: String,
     pub dst_path: String,
+    #[serde(default)]
+    pub op: String, // "" | "copy" | "delete"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchRenameEntry {
+    pub old_path: String,
+    pub new_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchRenameResult {
+    pub renamed: Vec<(String, String)>,
+    pub failed: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

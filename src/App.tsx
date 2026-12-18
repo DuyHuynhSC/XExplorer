@@ -9,7 +9,9 @@ import {
 } from '@dnd-kit/core';
 import { AiDiffModal } from './components/AI/AiDiffModal';
 import { AiSettingsModal } from './components/AI/AiSettingsModal';
+import { BatchRenameModal } from './components/Common/BatchRenameModal';
 import { FileDragOverlay } from './components/Common/FileDragOverlay';
+import { SystemSettingsModal } from './components/Common/SystemSettingsModal';
 import { ToastContainer } from './components/Common/ToastContainer';
 import { FolderDiffModal } from './components/Diff/FolderDiffModal';
 import { DiskAnalyzerModal } from './components/DiskAnalyzer/DiskAnalyzerModal';
@@ -26,9 +28,12 @@ import { findPane } from './utils/layoutTree';
 export const App: React.FC = () => {
   const {
     layoutTree,
+    activePaneId,
+    initialized,
     sidebarVisible,
     previewVisible,
     initialize,
+    openTab,
     moveTab,
     triggerRefresh,
     setActiveOp,
@@ -53,6 +58,7 @@ export const App: React.FC = () => {
     let unlistenFs: (() => void) | null = null;
     let unlistenOp: (() => void) | null = null;
     let unlistenTray: (() => void) | null = null;
+    let unlistenCli: (() => void) | null = null;
 
     tauriApi
       .onFsChanged((dirs) => {
@@ -81,12 +87,34 @@ export const App: React.FC = () => {
         unlistenTray = fn;
       });
 
+    tauriApi
+      .onCliOpenPath((dirPath) => {
+        const st = useExplorerStore.getState();
+        st.openTab(st.activePaneId, dirPath);
+      })
+      .then((fn) => {
+        unlistenCli = fn;
+      });
+
     return () => {
       if (unlistenFs) unlistenFs();
       if (unlistenOp) unlistenOp();
       if (unlistenTray) unlistenTray();
+      if (unlistenCli) unlistenCli();
     };
   }, [triggerRefresh, setActiveOp, openDiskAnalyzer, openUpdater]);
+
+  useEffect(() => {
+    if (!initialized || !isTauri()) return;
+    tauriApi
+      .takePendingCliPath()
+      .then((dirPath) => {
+        if (dirPath) {
+          openTab(activePaneId, dirPath);
+        }
+      })
+      .catch(() => {});
+  }, [initialized, activePaneId, openTab]);
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
@@ -136,6 +164,8 @@ export const App: React.FC = () => {
       <SystemUpdaterModal />
       <AiSettingsModal />
       <AiDiffModal />
+      <BatchRenameModal />
+      <SystemSettingsModal />
       <FolderDiffModal />
       <FileDragOverlay />
       <ToastContainer />

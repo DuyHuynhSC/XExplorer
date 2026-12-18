@@ -61,9 +61,16 @@ import {
   type DiffFileFilterScope,
 } from '../../utils/diffFileFilter';
 import { formatBytes, formatDateTime } from '../../utils/format';
+import {
+  buildSmartSyncPlan,
+  SMART_SYNC_MODE_INFO,
+  type PlannedSyncOp,
+  type SmartSyncMode,
+} from '../../utils/diffSyncPlan';
 import { renderFileIcon } from '../Pane/FileList';
 import { FileDiffViewer } from './FileDiffViewer';
 import { FolderDiffAiDrawer, type AiFileTarget } from './FolderDiffAiDrawer';
+import { SyncPreviewModal } from './SyncPreviewModal';
 
 const IGNORE_PRESETS: Array<{ label: string; patterns: string[] }> = [
   {
@@ -190,6 +197,11 @@ export const FolderDiffModal: React.FC = () => {
   const [ignoreOpen, setIgnoreOpen] = useState(false);
   const [newIgnoreInput, setNewIgnoreInput] = useState('');
 
+  // Smart Sync & Preview state
+  const [smartSyncMenuOpen, setSmartSyncMenuOpen] = useState(false);
+  const [syncPreviewMode, setSyncPreviewMode] = useState<SmartSyncMode | null>(null);
+  const [syncPreviewOps, setSyncPreviewOps] = useState<PlannedSyncOp[]>([]);
+
   // Integrated AI Diff Side Drawer state
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [aiFileTarget, setAiFileTarget] = useState<AiFileTarget | null>(null);
@@ -239,6 +251,9 @@ export const FolderDiffModal: React.FC = () => {
     setSaveSessionName('');
     setIgnoreOpen(false);
     setNewIgnoreInput('');
+    setSmartSyncMenuOpen(false);
+    setSyncPreviewMode(null);
+    setSyncPreviewOps([]);
     setAiDrawerOpen(false);
     setAiFileTarget(null);
     setCustomPairs({});
@@ -881,6 +896,100 @@ export const FolderDiffModal: React.FC = () => {
       if (res.failed.length > 0) {
         pushToast('error', `Lỗi ${res.failed.length} tệp: ${res.failed[0][1]}`);
       }
+    } catch (err) {
+      pushToast('error', String(err));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const openSmartSyncPreview = (mode: SmartSyncMode) => {
+    setSmartSyncMenuOpen(false);
+    if (!report) return;
+    const ops = buildSmartSyncPlan(
+      report.entries,
+      report.left_dir,
+      report.right_dir,
+      mode,
+    );
+    if (ops.length === 0) {
+      pushToast('info', 'Không có tệp nào cần đồng bộ theo chế độ này.');
+      return;
+    }
+    setSyncPreviewMode(mode);
+    setSyncPreviewOps(ops);
+  };
+
+  const handleExecuteSmartSync = async (selectedOps: PlannedSyncOp[]) => {
+    if (!report || selectedOps.length === 0 || !isTauri()) return;
+    const items: SyncDiffItem[] = selectedOps.map((op) => ({
+      rel_path: op.rel_path,
+      src_path: op.src_path ?? '',
+      dst_path: op.dst_path,
+      op: op.action === 'delete_recycle' ? 'delete' : 'copy',
+    }));
+
+    setSyncing(true);
+    try {
+      const res = await tauriApi.syncDiffFiles(items);
+      if (res.succeeded.length > 0) {
+        const succeededSet = new Set(res.succeeded);
+        const opByRel = new Map(selectedOps.map((o) => [o.rel_path, o]));
+
+        setReport((prev) => {
+          if (!prev) return prev;
+          const nextEntries: FolderDiffEntry[] = [];
+          for (const ent of prev.entries) {
+            if (!succeededSet.has(ent.rel_path)) {
+              nextEntries.push(ent);
+              continue;
+            }
+            const op = opByRel.get(ent.rel_path);
+            if (op?.action === 'delete_recycle') {
+              continue;
+            }
+            const leftPath = ent.left_path ?? joinPathWin(prev.left_dir, ent.rel_path);
+            const rightPath = ent.right_path ?? joinPathWin(prev.right_dir, ent.rel_path);
+            const isL2R = op?.direction === 'left_to_right';
+            const srcSize = isL2R ? ent.left_size : ent.right_size;
+            const srcMod = isL2R ? ent.left_modified_ms : ent.right_modified_ms;
+            nextEntries.push({
+              ...ent,
+              status: 'identical',
+              left_path: leftPath,
+              right_path: rightPath,
+              left_size: srcSize ?? ent.left_size ?? ent.right_size,
+              right_size: srcSize ?? ent.right_size ?? ent.left_size,
+              left_modified_ms: srcMod ?? ent.left_modified_ms,
+              right_modified_ms: srcMod ?? ent.right_modified_ms,
+            });
+          }
+          return {
+            ...prev,
+            entries: nextEntries,
+            summary: {
+              ...prev.summary,
+              total: nextEntries.length,
+              identical: nextEntries.filter((x) => x.status === 'identical').length,
+              modified: nextEntries.filter((x) => x.status === 'modified').length,
+              left_only: nextEntries.filter((x) => x.status === 'left_only').length,
+              right_only: nextEntries.filter((x) => x.status === 'right_only').length,
+            },
+          };
+        });
+
+        setCheckedPaths(new Set());
+        triggerRefresh();
+        pushToast('success', `Đã đồng bộ thành công ${res.succeeded.length} mục.`);
+      }
+      if (res.failed.length > 0) {
+        pushToast(
+          'error',
+          `Thất bại ${res.failed.length} mục: ${res.failed[0][0]} (${res.failed[0][1]})`,
+        );
+      }
+      setSyncPreviewMode(null);
+      setSyncPreviewOps([]);
     } catch (err) {
       pushToast('error', String(err));
     } finally {
@@ -1775,6 +1884,46 @@ export const FolderDiffModal: React.FC = () => {
                   <span>Trái ({checkedEntries.length})</span>
                 </button>
 
+                <div className="relative">
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={() => setSmartSyncMenuOpen((v) => !v)}
+                    title="Đồng bộ thông minh (Mirror / Update Newer) có xem trước"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--accent-cta)]/50 bg-[var(--accent-cta-soft)] text-[var(--accent-cta)] hover:opacity-90 disabled:opacity-40 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <ArrowLeftRight className="w-3 h-3" />
+                    <span>Đồng bộ thông minh</span>
+                    <ChevronDown className="w-3 h-3" />
+                  </button>
+
+                  {smartSyncMenuOpen && (
+                    <div
+                      className="absolute right-0 top-full mt-1 w-80 rounded-lg border shadow-2xl z-40 p-1.5 space-y-1"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-strong)',
+                      }}
+                    >
+                      {(Object.keys(SMART_SYNC_MODE_INFO) as SmartSyncMode[]).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => openSmartSyncPreview(m)}
+                          className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                        >
+                          <div className="text-xs font-semibold text-[var(--text-primary)]">
+                            {SMART_SYNC_MODE_INFO[m].label}
+                          </div>
+                          <div className="text-[10px] text-[var(--text-secondary)] leading-snug">
+                            {SMART_SYNC_MODE_INFO[m].description}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   disabled={scanning}
@@ -2391,6 +2540,18 @@ export const FolderDiffModal: React.FC = () => {
           )}
         </div>
       </div>
+
+      <SyncPreviewModal
+        open={syncPreviewMode !== null}
+        mode={syncPreviewMode}
+        ops={syncPreviewOps}
+        running={syncing}
+        onClose={() => {
+          setSyncPreviewMode(null);
+          setSyncPreviewOps([]);
+        }}
+        onConfirm={handleExecuteSmartSync}
+      />
     </div>
   );
 };

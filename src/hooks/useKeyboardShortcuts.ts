@@ -154,6 +154,9 @@ export function useKeyboardShortcuts() {
       } else if (e.key === 'F2' && pane && tab && tab.selectedPaths.length === 1) {
         e.preventDefault();
         store.setRenamingTarget({ paneId: pane.id, path: tab.selectedPaths[0] });
+      } else if (e.key === 'F2' && pane && tab && tab.selectedPaths.length > 1) {
+        e.preventDefault();
+        store.openBatchRename(tab.selectedPaths);
       } else if (e.key === ' ' && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         store.setPreviewVisible(!store.previewVisible);

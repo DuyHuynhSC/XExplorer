@@ -7,6 +7,8 @@ import type {
   AiStreamChunk,
   AppUpdatesReport,
   AppUpgradeProgress,
+  BatchRenameEntry,
+  BatchRenameResult,
   CleanupCategory,
   CleanupProgress,
   CleanupResult,
@@ -32,6 +34,7 @@ import type {
   SearchBatchPayload,
   SyncDiffItem,
   SyncDiffResult,
+  WindowsIntegrationStatus,
 } from '../types/explorer';
 
 export const isTauri = (): boolean =>
@@ -64,6 +67,15 @@ export const tauriApi = {
 
   renameItem: (oldPath: string, newName: string) =>
     invoke<string>('rename_item', { oldPath, newName }),
+
+  batchRenameItems: (items: BatchRenameEntry[]) =>
+    invoke<BatchRenameResult>('batch_rename_items', { items }),
+
+  compressToZip: (sources: string[], destZipPath: string) =>
+    invoke<string>('compress_to_zip', { sources, destZipPath }),
+
+  extractZip: (zipPath: string, destDir: string) =>
+    invoke<string>('extract_zip', { zipPath, destDir }),
 
   createFolder: (parentDir: string, name: string) =>
     invoke<string>('create_folder', { parentDir, name }),
@@ -183,6 +195,24 @@ export const tauriApi = {
 
   saveAppData: (key: string, value: string) =>
     invoke<void>('save_app_data', { key, value }),
+
+  getWindowsIntegrationStatus: () =>
+    invoke<WindowsIntegrationStatus>('get_windows_integration_status'),
+
+  setWindowsAutostart: (enabled: boolean) =>
+    invoke<boolean>('set_windows_autostart', { enabled }),
+
+  setExplorerContextMenu: (enabled: boolean) =>
+    invoke<boolean>('set_explorer_context_menu', { enabled }),
+
+  setGlobalHotkey: (enabled: boolean, shortcut: string) =>
+    invoke<WindowsIntegrationStatus>('set_global_hotkey', { enabled, shortcut }),
+
+  takePendingCliPath: () =>
+    invoke<string | null>('take_pending_cli_path'),
+
+  onCliOpenPath: (cb: (path: string) => void): Promise<UnlistenFn> =>
+    listen<string>('cli-open-path', (e) => cb(e.payload)),
 
   onFsChanged: (cb: (dirs: string[]) => void): Promise<UnlistenFn> =>
     listen<string[]>('fs-changed', (e) => cb(e.payload)),

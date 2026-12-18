@@ -1,4 +1,5 @@
 mod ai_client;
+mod archive_ops;
 mod context_menu;
 mod disk_analyzer;
 mod folder_diff;
@@ -11,6 +12,7 @@ mod search;
 mod shell;
 mod system_updater;
 mod watcher;
+mod win_integration;
 
 use ai_client::AiManager;
 use disk_analyzer::DiskAnalyzerManager;
@@ -23,6 +25,7 @@ use tauri::{
     Emitter, Manager, WindowEvent,
 };
 use watcher::WatcherManager;
+use win_integration::{GlobalHotkeyManager, PendingCliPath};
 
 fn show_and_focus_main(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
@@ -39,9 +42,15 @@ fn hide_to_tray(window: tauri::Window) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let startup_args: Vec<String> = std::env::args().collect();
+    let initial_cli_dir = win_integration::extract_cli_dir_arg(&startup_args);
+
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             show_and_focus_main(app);
+            if let Some(dir) = win_integration::extract_cli_dir_arg(&args) {
+                let _ = app.emit("cli-open-path", dir);
+            }
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -51,6 +60,8 @@ pub fn run() {
         .manage(FolderDiffManager::new())
         .manage(FolderSizeManager::new())
         .manage(AiManager::new())
+        .manage(GlobalHotkeyManager::new())
+        .manage(PendingCliPath::new(initial_cli_dir))
         .setup(|app| {
             let show_i = MenuItem::with_id(app, "show", "Hiện XExplorer", true, None::<&str>)?;
             let disk_i = MenuItem::with_id(
@@ -112,6 +123,7 @@ pub fn run() {
             }
 
             builder.build(app)?;
+            win_integration::init_saved_hotkey(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -135,6 +147,9 @@ pub fn run() {
             fs_ops::move_items,
             fs_ops::check_name_conflicts,
             fs_ops::rename_item,
+            fs_ops::batch_rename_items,
+            archive_ops::compress_to_zip,
+            archive_ops::extract_zip,
             fs_ops::create_folder,
             fs_ops::create_file,
             fs_ops::delete_to_trash,
@@ -181,6 +196,11 @@ pub fn run() {
             hide_to_tray,
             persistence::load_app_data,
             persistence::save_app_data,
+            win_integration::get_windows_integration_status,
+            win_integration::set_windows_autostart,
+            win_integration::set_explorer_context_menu,
+            win_integration::set_global_hotkey,
+            win_integration::take_pending_cli_path,
         ])
         .run(tauri::generate_context!())
         .expect("error while running XExplorer");

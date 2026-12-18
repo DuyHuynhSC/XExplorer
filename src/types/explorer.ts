@@ -443,6 +443,14 @@ export interface AiFilterSuggestion {
 
 export type FolderDiffStatus = 'modified' | 'left_only' | 'right_only' | 'identical';
 
+export interface WindowsIntegrationStatus {
+  autostart_enabled: boolean;
+  explorer_context_menu_enabled: boolean;
+  global_hotkey_enabled: boolean;
+  global_hotkey: string;
+  exe_path: string;
+}
+
 export interface FolderDiffOptions {
   recursive: boolean;
   include_hidden: boolean;
@@ -520,6 +528,17 @@ export interface SyncDiffItem {
   rel_path: string;
   src_path: string;
   dst_path: string;
+  op?: 'copy' | 'delete';
+}
+
+export interface BatchRenameEntry {
+  old_path: string;
+  new_name: string;
+}
+
+export interface BatchRenameResult {
+  renamed: Array<[string, string]>;
+  failed: Array<[string, string]>;
 }
 
 export interface SyncDiffResult {

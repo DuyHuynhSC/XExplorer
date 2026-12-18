@@ -1173,6 +1173,16 @@ pub async fn sync_diff_files(items: Vec<SyncDiffItem>) -> Result<SyncDiffResult,
         let mut failed = Vec::new();
 
         for item in items {
+            if item.op == "delete" {
+                match trash::delete(Path::new(&item.dst_path)) {
+                    Ok(_) => succeeded.push(item.rel_path),
+                    Err(e) => failed.push((
+                        item.rel_path,
+                        format!("Xóa vào Recycle Bin thất bại: {}", e),
+                    )),
+                }
+                continue;
+            }
             let dst = Path::new(&item.dst_path);
             if let Some(parent) = dst.parent() {
                 if let Err(e) = fs::create_dir_all(parent) {
@@ -1536,6 +1546,7 @@ mod tests {
             rel_path: "nested/dir/dst.txt".to_string(),
             src_path: src.to_string_lossy().to_string(),
             dst_path: dst.to_string_lossy().to_string(),
+            op: String::new(),
         }])
         .await
         .unwrap();
@@ -1543,6 +1554,17 @@ mod tests {
         assert_eq!(res.succeeded, vec!["nested/dir/dst.txt"]);
         assert!(res.failed.is_empty());
         assert_eq!(fs::read_to_string(&dst).unwrap(), "synced content");
+
+        let missing_del = sync_diff_files(vec![SyncDiffItem {
+            rel_path: "missing.txt".to_string(),
+            src_path: String::new(),
+            dst_path: root.join("does_not_exist.txt").to_string_lossy().to_string(),
+            op: "delete".to_string(),
+        }])
+        .await
+        .unwrap();
+        assert!(missing_del.succeeded.is_empty());
+        assert_eq!(missing_del.failed.len(), 1);
 
         fs::remove_dir_all(&root).unwrap();
     }

@@ -11,6 +11,8 @@ import {
   DownloadCloud,
   Eye,
   EyeOff,
+  FileArchive,
+  FileEdit,
   FolderGit2,
   FolderKanban,
   GitCompareArrows,
@@ -26,15 +28,19 @@ import {
   RotateCcw,
   Rows2,
   Save,
+  Settings,
   Sparkles,
   Square,
   Sun,
   Trash2,
   X,
 } from 'lucide-react';
+import { save } from '@tauri-apps/plugin-dialog';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { LayoutPreset, WorkspaceIconId } from '../../types/explorer';
+import { getBaseName, getParentPath } from '../../utils/format';
+import { findPane } from '../../utils/layoutTree';
 import {
   DEFAULT_WORKSPACE_COLOR,
   DEFAULT_WORKSPACE_ICON,
@@ -71,7 +77,11 @@ export const Toolbar: React.FC = () => {
     openUpdater,
     openAiSettings,
     openAiDiff,
+    openBatchRename,
+    openSystemSettings,
     openFolderDiff,
+    triggerRefresh,
+    pushToast,
     showHiddenFiles,
     toggleShowHiddenFiles,
     showGridLines,
@@ -93,6 +103,8 @@ export const Toolbar: React.FC = () => {
   } = useExplorerStore();
 
   const [wsOpen, setWsOpen] = useState(false);
+  const [zipOpen, setZipOpen] = useState(false);
+  const [zipBusy, setZipBusy] = useState(false);
   const [wsName, setWsName] = useState('');
   const [wsColor, setWsColor] = useState<string>(DEFAULT_WORKSPACE_COLOR);
   const [wsIcon, setWsIcon] = useState<WorkspaceIconId>(DEFAULT_WORKSPACE_ICON);
@@ -101,6 +113,76 @@ export const Toolbar: React.FC = () => {
   const [editWsColor, setEditWsColor] = useState<string>(DEFAULT_WORKSPACE_COLOR);
   const [editWsIcon, setEditWsIcon] = useState<WorkspaceIconId>(DEFAULT_WORKSPACE_ICON);
   const wsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const zipPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  const activePane = findPane(layoutTree, activePaneId);
+  const activeTab = activePane?.tabs.find((t) => t.id === activePane.activeTabId);
+  const selectedPaths = activeTab?.selectedPaths ?? [];
+  const activeDir = activeTab?.path ?? '';
+  const singleZipPath =
+    selectedPaths.length === 1 && selectedPaths[0].toLowerCase().endsWith('.zip')
+      ? selectedPaths[0]
+      : null;
+
+  const handleCompressZip = async () => {
+    if (selectedPaths.length === 0 || !isTauri() || zipBusy) return;
+    setZipOpen(false);
+    const baseName =
+      selectedPaths.length === 1
+        ? getBaseName(selectedPaths[0]).replace(/\.[^/.]+$/, '')
+        : getBaseName(activeDir) || 'archive';
+    const parent = getParentPath(selectedPaths[0]) || activeDir || 'C:\\';
+    const defaultDest = `${parent.replace(/[\\/]+$/, '')}\\${baseName}.zip`;
+    const chosen = await save({
+      defaultPath: defaultDest,
+      filters: [{ name: 'ZIP Archive', extensions: ['zip'] }],
+    });
+    if (!chosen) return;
+    setZipBusy(true);
+    try {
+      await tauriApi.compressToZip(selectedPaths, chosen);
+      pushToast('success', `Đã nén thành ${getBaseName(chosen)}`);
+      triggerRefresh(activeDir);
+    } catch (err) {
+      pushToast('error', String(err));
+    } finally {
+      setZipBusy(false);
+    }
+  };
+
+  const handleExtractZip = async (intoSubfolder: boolean) => {
+    if (!singleZipPath || !isTauri() || zipBusy) return;
+    setZipOpen(false);
+    const parent = getParentPath(singleZipPath) || activeDir || 'C:\\';
+    const stem = getBaseName(singleZipPath).replace(/\.zip$/i, '');
+    const destDir = intoSubfolder
+      ? `${parent.replace(/[\\/]+$/, '')}\\${stem}`
+      : parent;
+    setZipBusy(true);
+    try {
+      await tauriApi.extractZip(singleZipPath, destDir);
+      pushToast(
+        'success',
+        intoSubfolder ? `Đã giải nén vào thư mục "${stem}"` : 'Đã giải nén tại chỗ',
+      );
+      triggerRefresh(activeDir);
+    } catch (err) {
+      pushToast('error', String(err));
+    } finally {
+      setZipBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!zipOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (zipPopoverRef.current && !zipPopoverRef.current.contains(e.target as Node)) {
+        setZipOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [zipOpen]);
 
   useEffect(() => {
     if (!wsOpen) return;
@@ -532,6 +614,67 @@ export const Toolbar: React.FC = () => {
 
         <button
           type="button"
+          disabled={selectedPaths.length === 0}
+          onClick={() => openBatchRename(selectedPaths)}
+          title="Đổi tên hàng loạt các mục đang chọn (F2 khi chọn nhiều mục)"
+          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer disabled:cursor-default transition-colors duration-150"
+        >
+          <FileEdit className="w-3.5 h-3.5 text-amber-400" />
+          <span className="hidden xl:inline">Đổi tên loạt</span>
+        </button>
+
+        <div className="relative" ref={zipPopoverRef}>
+          <button
+            type="button"
+            disabled={selectedPaths.length === 0 || zipBusy}
+            onClick={() => setZipOpen((v) => !v)}
+            title="Nén & Giải nén .zip các mục đang chọn"
+            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer disabled:cursor-default transition-colors duration-150"
+          >
+            <FileArchive className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="hidden xl:inline">ZIP</span>
+          </button>
+
+          {zipOpen && (
+            <div
+              className="absolute right-0 top-full mt-1 w-60 rounded-lg border shadow-xl z-50 p-1 space-y-0.5 text-xs"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={handleCompressZip}
+                className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer text-[var(--text-primary)]"
+              >
+                Nén {selectedPaths.length} mục thành .zip...
+              </button>
+              {singleZipPath && (
+                <>
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+                  <button
+                    type="button"
+                    onClick={() => handleExtractZip(false)}
+                    className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer text-[var(--text-primary)]"
+                  >
+                    Giải nén tại đây
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExtractZip(true)}
+                    className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer text-[var(--text-primary)] truncate"
+                  >
+                    Giải nén vào "{getBaseName(singleZipPath).replace(/\.zip$/i, '')}\"
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
           onClick={() => openFolderDiff()}
           title="So sánh Diff nội dung thư mục giữa 2 Panel (Ctrl+Shift+D)"
           className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
@@ -632,6 +775,16 @@ export const Toolbar: React.FC = () => {
           className="px-2 py-1 rounded text-[0.6875rem] font-mono-tabular bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
         >
           {Math.round(fontScale * 100)}%
+        </button>
+
+        <button
+          type="button"
+          onClick={openSystemSettings}
+          title="Tích hợp hệ thống Windows (Khởi động cùng Win, Menu chuột phải, Phím tắt toàn cục)"
+          aria-label="Cài đặt hệ thống"
+          className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
+        >
+          <Settings className="w-4 h-4" />
         </button>
 
         <button
