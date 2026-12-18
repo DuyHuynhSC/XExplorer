@@ -33,6 +33,7 @@ import {
   extractSideTextFromLines,
   type InlineToken,
 } from '../../utils/diffView';
+import { isCustomPairTabKey } from '../../utils/diffPairing';
 import { formatBytes, formatDateTime } from '../../utils/format';
 import { DiffOverviewBar } from './DiffOverviewBar';
 
@@ -101,6 +102,9 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   >([]);
   const [saving, setSaving] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+
+  const isCustomPair = entry ? isCustomPairTabKey(entry.rel_path) : false;
+  const displayLabel = entry ? (isCustomPair ? entry.name : entry.rel_path) : '';
 
   const langInfo = useMemo(
     () => (entry ? resolveHighlightLanguage(entry.extension) : null),
@@ -427,7 +431,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
       }
       pushToast(
         'success',
-        `Đã lưu & ghi đè bên ${savedSides.join(' & ')} (${entry.rel_path})`,
+        `Đã lưu & ghi đè bên ${savedSides.join(' & ')} (${displayLabel})`,
       );
       setDirtyLeft(false);
       setDirtyRight(false);
@@ -457,7 +461,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
 
     const dirLabel = direction === 'left_to_right' ? 'Trái → Phải' : 'Phải → Trái';
     const ok = window.confirm(
-      `Bạn chắc chắn muốn ghi đè toàn bộ tệp "${entry.rel_path}" theo chiều ${dirLabel}?`,
+      `Bạn chắc chắn muốn ghi đè toàn bộ tệp "${displayLabel}" theo chiều ${dirLabel}?`,
     );
     if (!ok) return;
 
@@ -573,9 +577,21 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
               <span>Cây thư mục</span>
             </button>
           )}
-          <span className="font-mono-cjk font-medium truncate text-[var(--text-primary)]" title={entry.rel_path}>
-            {entry.rel_path}
+          <span
+            className="font-mono-cjk font-medium truncate text-[var(--text-primary)]"
+            title={
+              isCustomPair
+                ? `${entry.left_path || ''}\n↔\n${entry.right_path || ''}`
+                : entry.rel_path
+            }
+          >
+            {displayLabel}
           </span>
+          {isCustomPair && (
+            <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/40 text-[10px] text-violet-300 font-medium shrink-0">
+              Ghép cặp
+            </span>
+          )}
           {dirtyLeft && (
             <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] text-amber-400 font-medium shrink-0">
               ● Trái chưa lưu

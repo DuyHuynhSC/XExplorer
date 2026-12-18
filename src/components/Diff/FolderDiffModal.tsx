@@ -16,6 +16,7 @@ import {
   FolderOpen,
   FolderTree,
   History,
+  Link2,
   Loader2,
   Pin,
   PinOff,
@@ -47,6 +48,11 @@ import {
   flattenDiffTree,
   type DiffTreeFolderNode,
 } from '../../utils/diffTree';
+import {
+  createPairedDiffEntry,
+  isCustomPairTabKey,
+  resolvePairFromChecked,
+} from '../../utils/diffPairing';
 import { formatBytes, formatDateTime } from '../../utils/format';
 import { renderFileIcon } from '../Pane/FileList';
 import { FileDiffViewer } from './FileDiffViewer';
@@ -176,6 +182,13 @@ export const FolderDiffModal: React.FC = () => {
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [aiFileTarget, setAiFileTarget] = useState<AiFileTarget | null>(null);
 
+  // Manual cross-name file pairing state
+  const [customPairs, setCustomPairs] = useState<Record<string, FolderDiffEntry>>({});
+  const [pairingSource, setPairingSource] = useState<{
+    side: 'left' | 'right';
+    entry: FolderDiffEntry;
+  } | null>(null);
+
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -198,7 +211,20 @@ export const FolderDiffModal: React.FC = () => {
     setNewIgnoreInput('');
     setAiDrawerOpen(false);
     setAiFileTarget(null);
+    setCustomPairs({});
+    setPairingSource(null);
   }, [folderDiffOpen, folderDiffLeft, folderDiffRight]);
+
+  useEffect(() => {
+    if (!pairingSource) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPairingSource(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pairingSource]);
 
   useEffect(() => {
     if (!folderDiffOpen || !isTauri()) return;
@@ -240,9 +266,21 @@ export const FolderDiffModal: React.FC = () => {
   }, [searchText, treeRoots]);
 
   const activeFileEntry = useMemo(() => {
-    if (activeTab === 'tree' || !report) return null;
+    if (activeTab === 'tree') return null;
+    if (customPairs[activeTab]) return customPairs[activeTab];
+    if (!report) return null;
     return report.entries.find((e) => e.rel_path === activeTab) ?? null;
-  }, [activeTab, report]);
+  }, [activeTab, customPairs, report]);
+
+  const checkedEntries = useMemo(
+    () => (report ? report.entries.filter((e) => checkedPaths.has(e.rel_path)) : []),
+    [report, checkedPaths],
+  );
+
+  const checkedPairCandidate = useMemo(
+    () => resolvePairFromChecked(checkedEntries),
+    [checkedEntries],
+  );
 
   const rowVirtualizer = useVirtualizer({
     count: flatRows.length,
@@ -297,6 +335,8 @@ export const FolderDiffModal: React.FC = () => {
     setOpenFileTabs([]);
     setActiveTab('tree');
     setDirtyTabs(new Set());
+    setCustomPairs({});
+    setPairingSource(null);
     try {
       const res = await tauriApi.startFolderDiff(
         params.left.trim(),
@@ -455,12 +495,32 @@ export const FolderDiffModal: React.FC = () => {
     setActiveTab(relPath);
   };
 
+  const openCustomPairTab = (leftEntry: FolderDiffEntry, rightEntry: FolderDiffEntry) => {
+    if (!leftEntry.left_path || !rightEntry.right_path) {
+      pushToast('error', 'Cần 1 tệp bên Trái và 1 tệp bên Phải hợp lệ để ghép cặp so sánh');
+      return;
+    }
+    const paired = createPairedDiffEntry(leftEntry, rightEntry);
+    setCustomPairs((prev) => ({ ...prev, [paired.rel_path]: paired }));
+    setOpenFileTabs((prev) => (prev.includes(paired.rel_path) ? prev : [...prev, paired.rel_path]));
+    setActiveTab(paired.rel_path);
+    setPairingSource(null);
+  };
+
   const closeFileDiffTab = (relPath: string) => {
     if (dirtyTabs.has(relPath)) {
       const ok = window.confirm(
-        `Tệp "${relPath}" đang có thay đổi chưa lưu. Bạn chắc chắn muốn đóng tab và hủy thay đổi?`,
+        `Tệp "${customPairs[relPath]?.name ?? relPath}" đang có thay đổi chưa lưu. Bạn chắc chắn muốn đóng tab và hủy thay đổi?`,
       );
       if (!ok) return;
+    }
+    if (isCustomPairTabKey(relPath)) {
+      setCustomPairs((prev) => {
+        if (!(relPath in prev)) return prev;
+        const next = { ...prev };
+        delete next[relPath];
+        return next;
+      });
     }
     setDirtyTabs((prev) => {
       if (!prev.has(relPath)) return prev;
@@ -491,6 +551,10 @@ export const FolderDiffModal: React.FC = () => {
 
   const handleFileSaved = async (relPath: string) => {
     if (!report || !isTauri()) return;
+    if (isCustomPairTabKey(relPath)) {
+      triggerRefresh();
+      return;
+    }
     try {
       const updated = await tauriApi.recheckDiffEntry(
         report.left_dir,
@@ -630,10 +694,6 @@ export const FolderDiffModal: React.FC = () => {
       pushToast('error', 'Không thể copy báo cáo vào Clipboard');
     }
   };
-
-  const checkedEntries = report
-    ? report.entries.filter((e) => checkedPaths.has(e.rel_path))
-    : [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-3">
@@ -1125,21 +1185,30 @@ export const FolderDiffModal: React.FC = () => {
             </button>
 
             {openFileTabs.map((relPath) => {
-              const entry = report.entries.find((e) => e.rel_path === relPath);
-              const fileName = relPath.split('/').pop() || relPath;
+              const customEntry = customPairs[relPath];
+              const entry = customEntry ?? report.entries.find((e) => e.rel_path === relPath);
+              const fileName = customEntry
+                ? customEntry.name
+                : relPath.split('/').pop() || relPath;
               const isActive = activeTab === relPath;
               return (
                 <div
                   key={relPath}
                   onClick={() => setActiveTab(relPath)}
-                  title={relPath}
-                  className={`flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 rounded-t-md text-xs border-x border-t cursor-pointer shrink-0 max-w-[220px] transition-colors ${
+                  title={
+                    customEntry
+                      ? `${customEntry.left_path || ''}\n↔\n${customEntry.right_path || ''}`
+                      : relPath
+                  }
+                  className={`flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 rounded-t-md text-xs border-x border-t cursor-pointer shrink-0 max-w-[240px] transition-colors ${
                     isActive
                       ? 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)] font-medium'
                       : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                   }`}
                 >
-                  {entry ? (
+                  {customEntry ? (
+                    <Link2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  ) : entry ? (
                     renderFileIcon(
                       {
                         name: entry.name,
@@ -1341,6 +1410,29 @@ export const FolderDiffModal: React.FC = () => {
 
                 <button
                   type="button"
+                  disabled={!checkedPairCandidate}
+                  onClick={() => {
+                    if (checkedPairCandidate) {
+                      openCustomPairTab(checkedPairCandidate.left, checkedPairCandidate.right);
+                    }
+                  }}
+                  title={
+                    checkedPairCandidate
+                      ? `So sánh ${checkedPairCandidate.left.name} ↔ ${checkedPairCandidate.right.name}`
+                      : 'Tick chọn 1 tệp bên Trái và 1 tệp bên Phải để so sánh khác tên'
+                  }
+                  className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+                    checkedPairCandidate
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                      : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <Link2 className="w-3 h-3" />
+                  <span>So sánh cặp</span>
+                </button>
+
+                <button
+                  type="button"
                   disabled={checkedEntries.length === 0 || syncing}
                   onClick={() => executeSync('left_to_right', checkedEntries)}
                   className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-40 text-[11px] cursor-pointer"
@@ -1348,6 +1440,29 @@ export const FolderDiffModal: React.FC = () => {
                   <span>Copy Trái</span>
                   <ArrowRight className="w-3 h-3" />
                   <span>Phải ({checkedEntries.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!checkedPairCandidate}
+                  onClick={() => {
+                    if (checkedPairCandidate) {
+                      openCustomPairTab(checkedPairCandidate.left, checkedPairCandidate.right);
+                    }
+                  }}
+                  title={
+                    checkedPairCandidate
+                      ? `So sánh ${checkedPairCandidate.left.name} ↔ ${checkedPairCandidate.right.name}`
+                      : 'Tick chọn 1 tệp bên Trái và 1 tệp bên Phải để so sánh khác tên'
+                  }
+                  className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+                    checkedPairCandidate
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                      : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <Link2 className="w-3 h-3" />
+                  <span>So sánh cặp</span>
                 </button>
 
                 <button
@@ -1384,10 +1499,36 @@ export const FolderDiffModal: React.FC = () => {
               </div>
             </div>
 
+            {pairingSource && (
+              <div
+                className="shrink-0 px-4 py-1.5 border-b flex items-center justify-between gap-2 text-xs bg-violet-500/12 border-violet-500/35 text-violet-200"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Link2 className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                  <span className="truncate">
+                    Đang ghép cặp với bên{' '}
+                    <strong>{pairingSource.side === 'left' ? 'Trái' : 'Phải'}</strong>:{' '}
+                    <code className="px-1 py-0.5 rounded bg-black/25 font-mono text-[11px]">
+                      {pairingSource.entry.name}
+                    </code>{' '}
+                    — Click vào 1 tệp bên{' '}
+                    <strong>{pairingSource.side === 'left' ? 'Phải' : 'Trái'}</strong> để mở so sánh
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPairingSource(null)}
+                  className="px-2 py-0.5 rounded border border-violet-400/40 bg-black/20 hover:bg-black/35 text-[11px] cursor-pointer shrink-0"
+                >
+                  Hủy (Esc)
+                </button>
+              </div>
+            )}
+
             {/* Dual-Panel Tree Table Header */}
             <div
               className="shrink-0 grid items-center text-[11px] font-semibold text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-muted)]/60"
-              style={{ gridTemplateColumns: 'minmax(0,1fr) 56px minmax(0,1fr)' }}
+              style={{ gridTemplateColumns: 'minmax(0,1fr) 72px minmax(0,1fr)' }}
             >
               {/* Left Header */}
               <div
@@ -1468,7 +1609,7 @@ export const FolderDiffModal: React.FC = () => {
                             width: '100%',
                             height: `${vRow.size}px`,
                             transform: `translateY(${vRow.start}px)`,
-                            gridTemplateColumns: 'minmax(0,1fr) 56px minmax(0,1fr)',
+                            gridTemplateColumns: 'minmax(0,1fr) 72px minmax(0,1fr)',
                           }}
                           className={`group grid items-center text-xs border-b border-[var(--border-subtle)]/35 cursor-pointer select-none ${
                             isSelected
@@ -1665,13 +1806,38 @@ export const FolderDiffModal: React.FC = () => {
                       is_readonly: false,
                     };
 
+                    const isPairingValidTarget = pairingSource
+                      ? pairingSource.side === 'left'
+                        ? Boolean(item.right_path)
+                        : Boolean(item.left_path)
+                      : false;
+
                     return (
                       <div
                         key={rowKey}
-                        onClick={() => setSelectedRowKey(rowKey)}
-                        onDoubleClick={() => openFileDiffTab(item.rel_path)}
+                        onClick={() => {
+                          if (pairingSource) {
+                            if (pairingSource.side === 'left' && item.right_path) {
+                              openCustomPairTab(pairingSource.entry, item);
+                            } else if (pairingSource.side === 'right' && item.left_path) {
+                              openCustomPairTab(item, pairingSource.entry);
+                            } else {
+                              pushToast(
+                                'info',
+                                `Vui lòng chọn 1 tệp có tồn tại ở bên ${
+                                  pairingSource.side === 'left' ? 'Phải' : 'Trái'
+                                }`,
+                              );
+                            }
+                            return;
+                          }
+                          setSelectedRowKey(rowKey);
+                        }}
+                        onDoubleClick={() => {
+                          if (!pairingSource) openFileDiffTab(item.rel_path);
+                        }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') openFileDiffTab(item.rel_path);
+                          if (e.key === 'Enter' && !pairingSource) openFileDiffTab(item.rel_path);
                         }}
                         tabIndex={0}
                         style={{
@@ -1681,12 +1847,16 @@ export const FolderDiffModal: React.FC = () => {
                           width: '100%',
                           height: `${vRow.size}px`,
                           transform: `translateY(${vRow.start}px)`,
-                          gridTemplateColumns: 'minmax(0,1fr) 56px minmax(0,1fr)',
+                          gridTemplateColumns: 'minmax(0,1fr) 72px minmax(0,1fr)',
                         }}
                         className={`group grid items-center text-xs border-b border-[var(--border-subtle)]/30 cursor-pointer select-none focus:outline-none ${
-                          isSelected
-                            ? 'bg-[var(--accent-soft)]'
-                            : 'hover:bg-[var(--bg-hover)]'
+                          pairingSource?.entry.rel_path === item.rel_path
+                            ? 'bg-violet-500/20'
+                            : isPairingValidTarget
+                              ? 'hover:bg-violet-500/15'
+                              : isSelected
+                                ? 'bg-[var(--accent-soft)]'
+                                : 'hover:bg-[var(--bg-hover)]'
                         }`}
                       >
                         {/* Left File Cell */}
@@ -1788,6 +1958,17 @@ export const FolderDiffModal: React.FC = () => {
                             >
                               <FileDiff className="w-3 h-3" />
                             </button>
+                            <button
+                              type="button"
+                              title="Ghép cặp so sánh với tệp khác tên..."
+                              onClick={() => {
+                                const sourceSide: 'left' | 'right' = item.left_path ? 'left' : 'right';
+                                setPairingSource({ side: sourceSide, entry: item });
+                              }}
+                              className="p-0.5 rounded hover:bg-[var(--bg-muted)] text-violet-400 cursor-pointer"
+                            >
+                              <Link2 className="w-3 h-3" />
+                            </button>
                             {item.right_path && item.status !== 'identical' && (
                               <button
                                 type="button"
@@ -1876,7 +2057,9 @@ export const FolderDiffModal: React.FC = () => {
               onBackToTree={() => setActiveTab('tree')}
               onAskAi={(lp, rp) => {
                 setAiFileTarget({
-                  relPath: activeFileEntry?.rel_path || lp.split(/[\\/]/).pop() || 'file',
+                  relPath: isCustomPairTabKey(activeFileEntry?.rel_path || '')
+                    ? activeFileEntry!.name
+                    : activeFileEntry?.rel_path || lp.split(/[\\/]/).pop() || 'file',
                   leftPath: lp,
                   rightPath: rp,
                   triggerId: Date.now(),
