@@ -182,6 +182,10 @@ interface ExplorerStore {
   folderDiffOpen: boolean;
   folderDiffLeft: string;
   folderDiffRight: string;
+  folderDiffAutoRun: boolean;
+  folderDiffRunNonce: number;
+  folderComparePendingLeft: string | null;
+  tabSelectedDir: Record<string, string | null>;
   folderDiffHistory: FolderDiffHistoryItem[];
   folderDiffIgnorePatterns: string[];
   draggingFiles: {
@@ -280,8 +284,10 @@ interface ExplorerStore {
   closeAiSettings: () => void;
   openAiDiff: (pathA?: string, pathB?: string) => void;
   closeAiDiff: () => void;
-  openFolderDiff: (left?: string, right?: string) => void;
+  openFolderDiff: (left?: string, right?: string, options?: { autoRun?: boolean }) => void;
   closeFolderDiff: () => void;
+  setFolderComparePendingLeft: (path: string | null) => void;
+  setTabSelectedDir: (tabId: string, dirPath: string | null) => void;
   saveFolderDiffHistory: (
     item: Omit<FolderDiffHistoryItem, 'id' | 'pinned'> & {
       name?: string;
@@ -379,6 +385,10 @@ export const useExplorerStore = create<ExplorerStore>()(
     folderDiffOpen: false,
     folderDiffLeft: '',
     folderDiffRight: '',
+    folderDiffAutoRun: false,
+    folderDiffRunNonce: 0,
+    folderComparePendingLeft: null,
+    tabSelectedDir: {},
     folderDiffHistory: [],
     folderDiffIgnorePatterns: [...DEFAULT_DIFF_IGNORE_PATTERNS],
     draggingFiles: null,
@@ -1458,13 +1468,15 @@ export const useExplorerStore = create<ExplorerStore>()(
       });
     },
 
-    openFolderDiff: (left, right) => {
+    openFolderDiff: (left, right, options) => {
       set((s) => {
         const panes = getAllPanes(s.layoutTree);
         const p0Tab = panes[0]?.tabs.find((t) => t.id === panes[0].activeTabId);
         const p1Tab = panes[1]?.tabs.find((t) => t.id === panes[1].activeTabId);
         s.folderDiffLeft = left ?? p0Tab?.path ?? 'C:\\';
         s.folderDiffRight = right ?? p1Tab?.path ?? p0Tab?.path ?? 'C:\\';
+        s.folderDiffAutoRun = Boolean(options?.autoRun);
+        s.folderDiffRunNonce += 1;
         s.folderDiffOpen = true;
       });
     },
@@ -1472,6 +1484,23 @@ export const useExplorerStore = create<ExplorerStore>()(
     closeFolderDiff: () => {
       set((s) => {
         s.folderDiffOpen = false;
+        s.folderDiffAutoRun = false;
+      });
+    },
+
+    setFolderComparePendingLeft: (path) => {
+      set((s) => {
+        s.folderComparePendingLeft = path;
+      });
+    },
+
+    setTabSelectedDir: (tabId, dirPath) => {
+      set((s) => {
+        if (dirPath === null) {
+          delete s.tabSelectedDir[tabId];
+        } else {
+          s.tabSelectedDir[tabId] = dirPath;
+        }
       });
     },
 

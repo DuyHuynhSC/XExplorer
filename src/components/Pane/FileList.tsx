@@ -24,7 +24,11 @@ import type {
   TabState,
 } from '../../types/explorer';
 import { getTagsForPath, resolveTagDefinitions } from '../../utils/fileTags';
-import { formatBytes, formatDateTime, getFileCategory } from '../../utils/format';
+import {
+  resolveFolderCompareMenu,
+  type FolderCompareMenuPlan,
+} from '../../utils/folderCompareContext';
+import { formatBytes, formatDateTime, getBaseName, getFileCategory } from '../../utils/format';
 import { FileContextMenu } from './FileContextMenu';
 import { TagPickerPopover } from './TagPickerPopover';
 
@@ -228,6 +232,12 @@ export const FileList: React.FC<FileListProps> = ({
     tags,
     fileTags,
     remapFileTagPath,
+    layoutTree,
+    tabSelectedDir,
+    folderComparePendingLeft,
+    setTabSelectedDir,
+    setFolderComparePendingLeft,
+    openFolderDiff,
   } = useExplorerStore();
 
   const gridTemplateColumns = `minmax(160px, 1fr) ${columnWidths.extension}px ${columnWidths.size}px ${columnWidths.modified}px ${columnWidths.attrs}px`;
@@ -259,6 +269,7 @@ export const FileList: React.FC<FileListProps> = ({
     x: number;
     y: number;
     paths: string[];
+    comparePlan?: FolderCompareMenuPlan;
   } | null>(null);
   const [tagPicker, setTagPicker] = useState<{
     x: number;
@@ -275,6 +286,17 @@ export const FileList: React.FC<FileListProps> = ({
       if (target) setRenameDraft(target.name);
     }
   }, [renamingTarget, paneId, entries]);
+
+  useEffect(() => {
+    let singleDir: string | null = null;
+    if (tab.selectedPaths.length === 1) {
+      const selectedEntry = entries.find((e) => e.path === tab.selectedPaths[0]);
+      if (selectedEntry?.is_dir) {
+        singleDir = selectedEntry.path;
+      }
+    }
+    setTabSelectedDir(tab.id, singleDir);
+  }, [tab.id, tab.selectedPaths, entries, setTabSelectedDir]);
 
   const rowVirtualizer = useVirtualizer({
     count: tab.viewMode === 'details' ? entries.length : 0,
@@ -341,7 +363,28 @@ export const FileList: React.FC<FileListProps> = ({
     }
   };
 
-  const handleContextMenuResult = (res: ContextMenuResult, fallbackPaths: string[], e: React.MouseEvent) => {
+  const handleCompareFolders = (
+    left: string,
+    right: string,
+    clearPendingLeft: boolean,
+  ) => {
+    if (clearPendingLeft) {
+      setFolderComparePendingLeft(null);
+    }
+    openFolderDiff(left, right, { autoRun: true });
+  };
+
+  const handleSelectCompareLeft = (path: string) => {
+    setFolderComparePendingLeft(path);
+    pushToast('info', `Đã chọn "${getBaseName(path)}" làm Thư mục Trái để so sánh`);
+  };
+
+  const handleContextMenuResult = (
+    res: ContextMenuResult,
+    fallbackPaths: string[],
+    e: React.MouseEvent,
+    comparePlan?: FolderCompareMenuPlan,
+  ) => {
     switch (res.type) {
       case 'OpenFolder':
         navigateTab(paneId, tab.id, res.path);
@@ -362,11 +405,23 @@ export const FileList: React.FC<FileListProps> = ({
       case 'AssignTag':
         setTagPicker({ x: e.clientX, y: e.clientY, paths: res.paths });
         break;
+      case 'CompareFolders':
+        if (comparePlan?.compareAction) {
+          handleCompareFolders(
+            comparePlan.compareAction.left,
+            comparePlan.compareAction.right,
+            comparePlan.compareAction.clearPendingLeft,
+          );
+        }
+        break;
+      case 'SelectCompareLeft':
+        handleSelectCompareLeft(res.path);
+        break;
       case 'HandledByShell':
         setTimeout(onRefresh, 120);
         break;
       case 'FallbackNeeded':
-        setFallbackMenu({ x: e.clientX, y: e.clientY, paths: fallbackPaths });
+        setFallbackMenu({ x: e.clientX, y: e.clientY, paths: fallbackPaths, comparePlan });
         break;
       case 'None':
       default:
@@ -384,14 +439,32 @@ export const FileList: React.FC<FileListProps> = ({
       setSelectedPaths(paneId, tab.id, targetPaths);
     }
 
+    const entryByPath = new Map(entries.map((item) => [item.path, item]));
+    const targetAreDirs =
+      targetPaths.length > 0 &&
+      targetPaths.every((p) => entryByPath.get(p)?.is_dir === true);
+
+    const comparePlan = resolveFolderCompareMenu({
+      layoutTree,
+      currentPaneId: paneId,
+      currentTabId: tab.id,
+      targetPaths,
+      targetAreDirs,
+      tabSelectedDir,
+      pendingLeftDir: folderComparePendingLeft,
+    });
+
     if (!isTauri()) {
-      setFallbackMenu({ x: e.clientX, y: e.clientY, paths: targetPaths });
+      setFallbackMenu({ x: e.clientX, y: e.clientY, paths: targetPaths, comparePlan });
       return;
     }
 
     try {
-      const res = await tauriApi.showShellContextMenu(targetPaths, e.shiftKey);
-      handleContextMenuResult(res, targetPaths, e);
+      const res = await tauriApi.showShellContextMenu(targetPaths, e.shiftKey, {
+        compare_label: comparePlan.compareAction?.label ?? null,
+        select_left_label: comparePlan.selectLeftAction?.label ?? null,
+      });
+      handleContextMenuResult(res, targetPaths, e, comparePlan);
     } catch (err) {
       pushToast('error', String(err));
     }
@@ -878,6 +951,9 @@ export const FileList: React.FC<FileListProps> = ({
           onAssignTag={(paths) =>
             setTagPicker({ x: fallbackMenu.x, y: fallbackMenu.y, paths })
           }
+          comparePlan={fallbackMenu.comparePlan}
+          onCompareFolders={handleCompareFolders}
+          onSelectCompareLeft={handleSelectCompareLeft}
         />
       )}
 

@@ -134,6 +134,8 @@ export const FolderDiffModal: React.FC = () => {
     folderDiffOpen,
     folderDiffLeft,
     folderDiffRight,
+    folderDiffAutoRun,
+    folderDiffRunNonce,
     folderDiffHistory,
     folderDiffIgnorePatterns,
     closeFolderDiff,
@@ -195,6 +197,16 @@ export const FolderDiffModal: React.FC = () => {
   const [isMaximized, setIsMaximized] = useState(true);
 
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastAutoRunNonceRef = useRef<number>(0);
+  const runCompareRef = useRef<((params: {
+    left: string;
+    right: string;
+    recursive: boolean;
+    includeHidden: boolean;
+    compareMode: 'content' | 'quick';
+    ignoreCommonDirs: boolean;
+    ignoreWhitespace: boolean;
+  }) => Promise<void>) | null>(null);
 
   useEffect(() => {
     if (!folderDiffOpen) return;
@@ -378,6 +390,33 @@ export const FolderDiffModal: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [folderDiffOpen, pairingSource, historyOpen, ignoreOpen, aiDrawerOpen, handleCloseModal]);
 
+  useEffect(() => {
+    if (!folderDiffOpen || !folderDiffAutoRun) return;
+    if (!folderDiffLeft.trim() || !folderDiffRight.trim()) return;
+    if (lastAutoRunNonceRef.current === folderDiffRunNonce) return;
+    lastAutoRunNonceRef.current = folderDiffRunNonce;
+    runCompareRef.current?.({
+      left: folderDiffLeft,
+      right: folderDiffRight,
+      recursive,
+      includeHidden,
+      compareMode,
+      ignoreCommonDirs,
+      ignoreWhitespace,
+    });
+  }, [
+    folderDiffOpen,
+    folderDiffAutoRun,
+    folderDiffRunNonce,
+    folderDiffLeft,
+    folderDiffRight,
+    recursive,
+    includeHidden,
+    compareMode,
+    ignoreCommonDirs,
+    ignoreWhitespace,
+  ]);
+
   if (!folderDiffOpen) return null;
 
   const pickDirectory = async (side: 'left' | 'right') => {
@@ -462,6 +501,8 @@ export const FolderDiffModal: React.FC = () => {
       setScanning(false);
     }
   };
+
+  runCompareRef.current = runCompareWithParams;
 
   const handleRunCompare = () =>
     runCompareWithParams({

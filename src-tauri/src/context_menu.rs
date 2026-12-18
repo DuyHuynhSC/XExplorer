@@ -1,8 +1,8 @@
-use crate::models::ContextMenuResult;
+use crate::models::{CompareMenuOptions, ContextMenuResult};
 
 #[cfg(windows)]
 mod win_menu {
-    use super::ContextMenuResult;
+    use super::{CompareMenuOptions, ContextMenuResult};
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
@@ -36,6 +36,8 @@ mod win_menu {
     const ID_XEXPLORER_OPEN_SPLIT: u32 = 0x8002;
     const ID_XEXPLORER_QUICK_PREVIEW: u32 = 0x8003;
     const ID_XEXPLORER_ASSIGN_TAG: u32 = 0x8004;
+    const ID_XEXPLORER_COMPARE_FOLDERS: u32 = 0x8005;
+    const ID_XEXPLORER_SELECT_COMPARE_LEFT: u32 = 0x8006;
 
     struct MenuHookState {
         cm2: Option<IContextMenu2>,
@@ -153,7 +155,12 @@ mod win_menu {
         None
     }
 
-    unsafe fn insert_xexplorer_items(hmenu: HMENU, paths: &[String], is_background: bool) {
+    unsafe fn insert_xexplorer_items(
+        hmenu: HMENU,
+        paths: &[String],
+        is_background: bool,
+        compare_options: Option<&CompareMenuOptions>,
+    ) {
         if is_background || paths.is_empty() {
             return;
         }
@@ -173,6 +180,36 @@ mod win_menu {
                 pos += 1;
             }
         }
+        if let Some(opts) = compare_options {
+            if paths.iter().all(|p| Path::new(p).is_dir()) {
+                if let Some(ref label) = opts.compare_label {
+                    if !label.is_empty() {
+                        let tw = to_wide(label);
+                        let _ = InsertMenuW(
+                            hmenu,
+                            pos,
+                            MF_BYPOSITION | MF_STRING,
+                            ID_XEXPLORER_COMPARE_FOLDERS as usize,
+                            PCWSTR(tw.as_ptr()),
+                        );
+                        pos += 1;
+                    }
+                }
+                if let Some(ref label) = opts.select_left_label {
+                    if !label.is_empty() {
+                        let tw = to_wide(label);
+                        let _ = InsertMenuW(
+                            hmenu,
+                            pos,
+                            MF_BYPOSITION | MF_STRING,
+                            ID_XEXPLORER_SELECT_COMPARE_LEFT as usize,
+                            PCWSTR(tw.as_ptr()),
+                        );
+                        pos += 1;
+                    }
+                }
+            }
+        }
         let t_tag = to_wide("Gắn Tag màu... (1-9)");
         let _ = InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, ID_XEXPLORER_ASSIGN_TAG as usize, PCWSTR(t_tag.as_ptr()));
         pos += 1;
@@ -184,6 +221,7 @@ mod win_menu {
         paths: Vec<String>,
         is_background: bool,
         shift_held: bool,
+        compare_options: Option<CompareMenuOptions>,
     ) -> Result<ContextMenuResult, String> {
         if paths.is_empty() {
             return Ok(ContextMenuResult::None);
@@ -292,7 +330,7 @@ mod win_menu {
                 return Err(format!("QueryContextMenu lỗi: {}", e));
             }
 
-            insert_xexplorer_items(hmenu, &paths, is_background);
+            insert_xexplorer_items(hmenu, &paths, is_background, compare_options.as_ref());
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -326,6 +364,12 @@ mod win_menu {
             } else if cmd_id == ID_XEXPLORER_ASSIGN_TAG {
                 ContextMenuResult::AssignTag {
                     paths: paths.clone(),
+                }
+            } else if cmd_id == ID_XEXPLORER_COMPARE_FOLDERS {
+                ContextMenuResult::CompareFolders
+            } else if cmd_id == ID_XEXPLORER_SELECT_COMPARE_LEFT {
+                ContextMenuResult::SelectCompareLeft {
+                    path: paths[0].clone(),
                 }
             } else if (ID_CMD_FIRST..=ID_CMD_LAST).contains(&cmd_id) {
                 let offset = (cmd_id - ID_CMD_FIRST) as usize;
@@ -395,6 +439,7 @@ mod win_menu {
         paths: Vec<String>,
         is_background: bool,
         shift_held: bool,
+        compare_options: Option<CompareMenuOptions>,
     ) -> Result<ContextMenuResult, String> {
         if MENU_OPEN
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -420,6 +465,7 @@ mod win_menu {
                     paths,
                     is_background,
                     shift_held,
+                    compare_options,
                 )
             };
             MENU_OPEN.store(false, Ordering::SeqCst);
@@ -441,14 +487,15 @@ pub async fn show_shell_context_menu(
     window: tauri::Window,
     paths: Vec<String>,
     shift_held: bool,
+    compare_options: Option<CompareMenuOptions>,
 ) -> Result<ContextMenuResult, String> {
     #[cfg(windows)]
     {
-        win_menu::show_menu_on_main_thread(window, paths, false, shift_held).await
+        win_menu::show_menu_on_main_thread(window, paths, false, shift_held, compare_options).await
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, paths, shift_held);
+        let _ = (window, paths, shift_held, compare_options);
         Ok(ContextMenuResult::FallbackNeeded)
     }
 }
@@ -461,7 +508,7 @@ pub async fn show_background_context_menu(
 ) -> Result<ContextMenuResult, String> {
     #[cfg(windows)]
     {
-        win_menu::show_menu_on_main_thread(window, vec![dir_path], true, shift_held).await
+        win_menu::show_menu_on_main_thread(window, vec![dir_path], true, shift_held, None).await
     }
     #[cfg(not(windows))]
     {

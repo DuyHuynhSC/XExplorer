@@ -10,6 +10,7 @@ import type {
   CleanupCategory,
   CleanupProgress,
   CleanupResult,
+  CompareMenuOptions,
   ContextMenuResult,
   DeepSearchCriteria,
   DiskAnalysisProgress,
@@ -96,8 +97,16 @@ export const tauriApi = {
 
   showProperties: (path: string) => invoke<void>('show_properties', { path }),
 
-  showShellContextMenu: (paths: string[], shiftHeld: boolean) =>
-    invoke<ContextMenuResult>('show_shell_context_menu', { paths, shiftHeld }),
+  showShellContextMenu: (
+    paths: string[],
+    shiftHeld: boolean,
+    compareOptions?: CompareMenuOptions | null,
+  ) =>
+    invoke<ContextMenuResult>('show_shell_context_menu', {
+      paths,
+      shiftHeld,
+      compareOptions: compareOptions ?? null,
+    }),
 
   showBackgroundContextMenu: (dirPath: string, shiftHeld: boolean) =>
     invoke<ContextMenuResult>('show_background_context_menu', { dirPath, shiftHeld }),

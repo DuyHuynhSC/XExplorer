@@ -77,4 +77,23 @@ describe('FolderDiffModal', () => {
     expect(useExplorerStore.getState().folderDiffOpen).toBe(false);
     expect(screen.queryByText('So sánh Diff Thư mục giữa 2 Panel')).toBeNull();
   });
+
+  it('pre-fills Left and Right when opened with autoRun option', () => {
+    render(<FolderDiffModal />);
+
+    act(() => {
+      useExplorerStore.getState().openFolderDiff('C:\\FolderLeft', 'C:\\FolderRight', {
+        autoRun: true,
+      });
+    });
+
+    expect(useExplorerStore.getState().folderDiffOpen).toBe(true);
+    expect(useExplorerStore.getState().folderDiffAutoRun).toBe(true);
+    expect(
+      (screen.getByPlaceholderText('Đường dẫn thư mục bên Trái...') as HTMLInputElement).value,
+    ).toBe('C:\\FolderLeft');
+    expect(
+      (screen.getByPlaceholderText('Đường dẫn thư mục bên Phải...') as HTMLInputElement).value,
+    ).toBe('C:\\FolderRight');
+  });
 });

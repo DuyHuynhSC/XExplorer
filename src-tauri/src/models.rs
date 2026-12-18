@@ -113,7 +113,15 @@ pub enum ContextMenuResult {
     Rename { path: String },
     QuickPreview { path: String },
     AssignTag { paths: Vec<String> },
+    CompareFolders,
+    SelectCompareLeft { path: String },
     FallbackNeeded,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CompareMenuOptions {
+    pub compare_label: Option<String>,
+    pub select_left_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,14 +1,17 @@
 import React from 'react';
 import {
   Copy,
+  FolderGit2,
   FolderOpen,
   Info,
+  Pin,
   Scissors,
   Tag,
   Trash2,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
+import type { FolderCompareMenuPlan } from '../../utils/folderCompareContext';
 
 interface FileContextMenuProps {
   x: number;
@@ -17,6 +20,9 @@ interface FileContextMenuProps {
   onClose: () => void;
   onRefresh: () => void;
   onAssignTag?: (paths: string[]) => void;
+  comparePlan?: FolderCompareMenuPlan;
+  onCompareFolders?: (left: string, right: string, clearPendingLeft: boolean) => void;
+  onSelectCompareLeft?: (path: string) => void;
 }
 
 /**
@@ -30,6 +36,9 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
   onClose,
   onRefresh,
   onAssignTag,
+  comparePlan,
+  onCompareFolders,
+  onSelectCompareLeft,
 }) => {
   const { setClipboard, pushToast } = useExplorerStore();
 
@@ -78,6 +87,39 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
         <div className="px-3 py-1 text-[11px] text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
           Đang chọn {paths.length} mục (nhiều thư mục)
         </div>
+        {(comparePlan?.compareAction || comparePlan?.selectLeftAction) && (
+          <>
+            {comparePlan.compareAction && onCompareFolders && (
+              <button
+                type="button"
+                onClick={() => {
+                  const action = comparePlan.compareAction!;
+                  onClose();
+                  onCompareFolders(action.left, action.right, action.clearPendingLeft);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer text-sky-400 font-medium text-left"
+              >
+                <FolderGit2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{comparePlan.compareAction.label}</span>
+              </button>
+            )}
+            {comparePlan.selectLeftAction && onSelectCompareLeft && (
+              <button
+                type="button"
+                onClick={() => {
+                  const action = comparePlan.selectLeftAction!;
+                  onClose();
+                  onSelectCompareLeft(action.path);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer text-[var(--text-primary)] text-left"
+              >
+                <Pin className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
+                <span className="truncate">{comparePlan.selectLeftAction.label}</span>
+              </button>
+            )}
+            <div className="my-1 border-t border-[var(--border-subtle)]" />
+          </>
+        )}
         {paths.length === 1 && (
           <button
             type="button"

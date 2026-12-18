@@ -220,6 +220,11 @@ export interface FileOpProgress {
   done: boolean;
 }
 
+export interface CompareMenuOptions {
+  compare_label?: string | null;
+  select_left_label?: string | null;
+}
+
 export type ContextMenuResult =
   | { type: 'None' }
   | { type: 'HandledByShell' }
@@ -229,6 +234,8 @@ export type ContextMenuResult =
   | { type: 'Rename'; path: string }
   | { type: 'QuickPreview'; path: string }
   | { type: 'AssignTag'; paths: string[] }
+  | { type: 'CompareFolders' }
+  | { type: 'SelectCompareLeft'; path: string }
   | { type: 'FallbackNeeded' };
 
 export interface ToastItem {
