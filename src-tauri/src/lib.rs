@@ -118,7 +118,12 @@ pub fn run() {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = window.hide();
+                    let diff_mgr = window.state::<FolderDiffManager>();
+                    if diff_mgr.is_modal_open() {
+                        let _ = window.emit("folder-diff-close-requested", ());
+                    } else {
+                        let _ = window.hide();
+                    }
                 }
             }
         })
@@ -167,6 +172,7 @@ pub fn run() {
             ai_client::ai_advise_disk_item,
             folder_diff::start_folder_diff,
             folder_diff::cancel_folder_diff,
+            folder_diff::set_folder_diff_modal_open,
             folder_diff::compute_file_diff,
             folder_diff::sync_diff_files,
             folder_diff::save_diff_file_content,

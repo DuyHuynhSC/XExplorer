@@ -214,6 +214,12 @@ export const tauriApi = {
 
   cancelFolderDiff: () => invoke<void>('cancel_folder_diff'),
 
+  setFolderDiffModalOpen: (open: boolean) =>
+    invoke<void>('set_folder_diff_modal_open', { open }),
+
+  onFolderDiffCloseRequested: (cb: () => void): Promise<UnlistenFn> =>
+    listen('folder-diff-close-requested', () => cb()),
+
   onFolderDiffProgress: (
     cb: (payload: FolderDiffProgress) => void,
   ): Promise<UnlistenFn> =>

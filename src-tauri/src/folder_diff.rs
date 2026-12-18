@@ -16,13 +16,23 @@ use crate::models::{
 
 pub struct FolderDiffManager {
     cancel_flag: Mutex<Option<Arc<AtomicBool>>>,
+    modal_open: AtomicBool,
 }
 
 impl FolderDiffManager {
     pub fn new() -> Self {
         Self {
             cancel_flag: Mutex::new(None),
+            modal_open: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_modal_open(&self, open: bool) {
+        self.modal_open.store(open, Ordering::SeqCst);
+    }
+
+    pub fn is_modal_open(&self) -> bool {
+        self.modal_open.load(Ordering::SeqCst)
     }
 
     pub fn reset_and_get_flag(&self) -> Arc<AtomicBool> {
@@ -763,6 +773,11 @@ pub async fn start_folder_diff(
 #[tauri::command]
 pub fn cancel_folder_diff(state: State<'_, FolderDiffManager>) {
     state.cancel();
+}
+
+#[tauri::command]
+pub fn set_folder_diff_modal_open(state: State<'_, FolderDiffManager>, open: bool) {
+    state.set_modal_open(open);
 }
 
 #[tauri::command]

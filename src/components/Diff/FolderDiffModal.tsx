@@ -200,6 +200,8 @@ export const FolderDiffModal: React.FC = () => {
     if (!folderDiffOpen) return;
     setLeftDir(folderDiffLeft);
     setRightDir(folderDiffRight);
+    setScanning(false);
+    setProgress(null);
     setReport(null);
     setSelectedRowKey(null);
     setCheckedPaths(new Set());
@@ -221,27 +223,22 @@ export const FolderDiffModal: React.FC = () => {
   }, [folderDiffOpen, folderDiffLeft, folderDiffRight]);
 
   useEffect(() => {
-    if (!pairingSource) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPairingSource(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pairingSource]);
-
-  useEffect(() => {
     if (!folderDiffOpen || !isTauri()) return;
+    let disposed = false;
     let unlisten: (() => void) | null = null;
     tauriApi
       .onFolderDiffProgress((p) => {
         setProgress(p);
       })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       });
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, [folderDiffOpen]);
@@ -304,6 +301,82 @@ export const FolderDiffModal: React.FC = () => {
       return next;
     });
   }, []);
+
+  const handleCloseModal = useCallback(() => {
+    if (dirtyTabs.size > 0) {
+      const ok = window.confirm(
+        `Có ${dirtyTabs.size} tab tệp đang có thay đổi chưa lưu. Bạn chắc chắn muốn đóng và hủy các thay đổi?`,
+      );
+      if (!ok) return;
+    }
+    if (scanning) {
+      if (isTauri()) {
+        tauriApi.cancelFolderDiff().catch(() => {});
+      }
+      setScanning(false);
+      setProgress(null);
+    }
+    setHistoryOpen(false);
+    setIgnoreOpen(false);
+    setAiDrawerOpen(false);
+    setPairingSource(null);
+    setDirtyTabs(new Set());
+    closeFolderDiff();
+  }, [dirtyTabs.size, scanning, closeFolderDiff]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    tauriApi.setFolderDiffModalOpen(folderDiffOpen).catch(() => {});
+    return () => {
+      if (folderDiffOpen) {
+        tauriApi.setFolderDiffModalOpen(false).catch(() => {});
+      }
+    };
+  }, [folderDiffOpen]);
+
+  useEffect(() => {
+    if (!folderDiffOpen || !isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    tauriApi.onFolderDiffCloseRequested(() => {
+      handleCloseModal();
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [folderDiffOpen, handleCloseModal]);
+
+  useEffect(() => {
+    if (!folderDiffOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (pairingSource) {
+        e.preventDefault();
+        setPairingSource(null);
+      } else if (historyOpen) {
+        e.preventDefault();
+        setHistoryOpen(false);
+      } else if (ignoreOpen) {
+        e.preventDefault();
+        setIgnoreOpen(false);
+      } else if (aiDrawerOpen) {
+        e.preventDefault();
+        setAiDrawerOpen(false);
+      } else {
+        e.preventDefault();
+        handleCloseModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [folderDiffOpen, pairingSource, historyOpen, ignoreOpen, aiDrawerOpen, handleCloseModal]);
 
   if (!folderDiffOpen) return null;
 
@@ -544,16 +617,6 @@ export const FolderDiffModal: React.FC = () => {
     });
   };
 
-  const handleCloseModal = () => {
-    if (dirtyTabs.size > 0) {
-      const ok = window.confirm(
-        `Có ${dirtyTabs.size} tab tệp đang có thay đổi chưa lưu. Bạn chắc chắn muốn đóng và hủy các thay đổi?`,
-      );
-      if (!ok) return;
-    }
-    closeFolderDiff();
-  };
-
   const handleFileSaved = async (relPath: string) => {
     if (!report || !isTauri()) return;
     if (isCustomPairTabKey(relPath)) {
@@ -702,6 +765,9 @@ export const FolderDiffModal: React.FC = () => {
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleCloseModal();
+      }}
       className={`fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] ${
         isMaximized ? 'p-0' : 'p-3'
       }`}
@@ -719,26 +785,26 @@ export const FolderDiffModal: React.FC = () => {
       >
         {/* Modal Header */}
         <div
-          className="shrink-0 px-4 py-2.5 border-b flex items-center justify-between"
+          className="shrink-0 px-4 py-2.5 border-b flex items-center justify-between gap-2"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <div
             onDoubleClick={() => setIsMaximized((v) => !v)}
             title="Double-click để phóng to / thu nhỏ"
-            className="flex items-center gap-2 select-none cursor-pointer"
+            className="flex items-center gap-2 min-w-0 select-none cursor-pointer"
           >
-            <FolderGit2 className="w-4 h-4 text-[var(--accent)]" />
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+            <FolderGit2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)] truncate">
                 So sánh Diff Thư mục giữa 2 Panel
               </h2>
-              <p className="text-[11px] text-[var(--text-secondary)]">
+              <p className="text-[11px] text-[var(--text-secondary)] truncate">
                 Cây thư mục 2 Panel song song • Double-click vào tệp để mở tab so sánh nội dung (hỗ trợ tiếng Nhật UTF-8 / Shift-JIS / UTF-16 / EUC-JP)
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 relative">
+          <div className="flex items-center gap-1.5 relative shrink-0">
             <button
               type="button"
               onClick={() => setAiDrawerOpen((v) => !v)}
@@ -922,7 +988,9 @@ export const FolderDiffModal: React.FC = () => {
             <button
               type="button"
               onClick={handleCloseModal}
-              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              title="Đóng và trở về màn hình chính (Esc)"
+              aria-label="Đóng So sánh Thư mục"
+              className="p-1.5 rounded hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-400 cursor-pointer transition-colors"
             >
               <X className="w-4 h-4" />
             </button>

@@ -1,0 +1,80 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { useExplorerStore } from '../../store/useExplorerStore';
+import { FolderDiffModal } from './FolderDiffModal';
+
+describe('FolderDiffModal', () => {
+  beforeEach(() => {
+    useExplorerStore.setState({
+      folderDiffOpen: false,
+      folderDiffLeft: '',
+      folderDiffRight: '',
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    useExplorerStore.setState({
+      folderDiffOpen: false,
+      folderDiffLeft: '',
+      folderDiffRight: '',
+    });
+  });
+
+  it('renders when opened and returns to main screen when close button is clicked', () => {
+    render(<FolderDiffModal />);
+    expect(screen.queryByText('So sánh Diff Thư mục giữa 2 Panel')).toBeNull();
+
+    act(() => {
+      useExplorerStore.getState().openFolderDiff('C:\\A', 'C:\\B');
+    });
+
+    expect(screen.getByText('So sánh Diff Thư mục giữa 2 Panel')).toBeTruthy();
+    expect(useExplorerStore.getState().folderDiffOpen).toBe(true);
+
+    const closeBtn = screen.getByRole('button', { name: 'Đóng So sánh Thư mục' });
+    fireEvent.click(closeBtn);
+
+    expect(useExplorerStore.getState().folderDiffOpen).toBe(false);
+    expect(screen.queryByText('So sánh Diff Thư mục giữa 2 Panel')).toBeNull();
+  });
+
+  it('closes history popover first on Escape, then closes modal on second Escape', () => {
+    render(<FolderDiffModal />);
+
+    act(() => {
+      useExplorerStore.getState().openFolderDiff('C:\\A', 'C:\\B');
+    });
+
+    const historyBtn = screen.getByTitle('Lịch sử & Phiên đã lưu');
+    fireEvent.click(historyBtn);
+    expect(screen.getByPlaceholderText('Tìm trong lịch sử...')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByPlaceholderText('Tìm trong lịch sử...')).toBeNull();
+    expect(useExplorerStore.getState().folderDiffOpen).toBe(true);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useExplorerStore.getState().folderDiffOpen).toBe(false);
+    expect(screen.queryByText('So sánh Diff Thư mục giữa 2 Panel')).toBeNull();
+  });
+
+  it('closes modal when clicking the backdrop in un-maximized mode', () => {
+    render(<FolderDiffModal />);
+
+    act(() => {
+      useExplorerStore.getState().openFolderDiff('C:\\A', 'C:\\B');
+    });
+
+    const restoreBtn = screen.getByTitle('Thu nhỏ cửa sổ');
+    fireEvent.click(restoreBtn);
+
+    const heading = screen.getByText('So sánh Diff Thư mục giữa 2 Panel');
+    const backdrop = heading.closest('.fixed.inset-0') as HTMLElement;
+    expect(backdrop).toBeTruthy();
+
+    fireEvent.click(backdrop);
+    expect(useExplorerStore.getState().folderDiffOpen).toBe(false);
+    expect(screen.queryByText('So sánh Diff Thư mục giữa 2 Panel')).toBeNull();
+  });
+});

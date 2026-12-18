@@ -120,7 +120,7 @@ export function useKeyboardShortcuts() {
             store.resetFontScale();
             return;
           case 'd':
-            if (e.shiftKey) {
+            if (e.shiftKey && !store.folderDiffOpen) {
               e.preventDefault();
               store.openFolderDiff();
             }
