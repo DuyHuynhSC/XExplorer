@@ -46,7 +46,7 @@ export function useKeyboardShortcuts() {
             }
             return;
           case 'f':
-            if (pane) {
+            if (!store.folderDiffOpen && pane) {
               e.preventDefault();
               const input = document.querySelector<HTMLInputElement>(
                 `[data-filter-input="${pane.id}"]`,

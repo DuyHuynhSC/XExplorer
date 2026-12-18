@@ -55,6 +55,11 @@ import {
   isCustomPairTabKey,
   resolvePairFromChecked,
 } from '../../utils/diffPairing';
+import {
+  getTopDiffExtensions,
+  matchesDiffFileFilter,
+  type DiffFileFilterScope,
+} from '../../utils/diffFileFilter';
 import { formatBytes, formatDateTime } from '../../utils/format';
 import { renderFileIcon } from '../Pane/FileList';
 import { FileDiffViewer } from './FileDiffViewer';
@@ -163,6 +168,8 @@ export const FolderDiffModal: React.FC = () => {
 
   const [statusFilter, setStatusFilter] = useState<'all' | FolderDiffStatus>('all');
   const [searchText, setSearchText] = useState('');
+  const [filterScope, setFilterScope] = useState<DiffFileFilterScope>('name');
+  const [selectedExt, setSelectedExt] = useState<string | null>(null);
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
   const [checkedPaths, setCheckedPaths] = useState<Set<string>>(new Set());
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
@@ -197,6 +204,7 @@ export const FolderDiffModal: React.FC = () => {
   const [isMaximized, setIsMaximized] = useState(true);
 
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const fileFilterInputRef = useRef<HTMLInputElement | null>(null);
   const lastAutoRunNonceRef = useRef<number>(0);
   const runCompareRef = useRef<((params: {
     left: string;
@@ -223,6 +231,7 @@ export const FolderDiffModal: React.FC = () => {
     setDirtyTabs(new Set());
     setStatusFilter('all');
     setSearchText('');
+    setSelectedExt(null);
     setHistoryOpen(false);
     setHistorySearch('');
     setSaveSessionName('');
@@ -257,13 +266,17 @@ export const FolderDiffModal: React.FC = () => {
 
   const filteredEntries = useMemo(() => {
     if (!report) return [];
-    const q = searchText.trim().toLowerCase();
     return report.entries.filter((e) => {
       if (statusFilter !== 'all' && e.status !== statusFilter) return false;
-      if (q && !e.rel_path.toLowerCase().includes(q)) return false;
-      return true;
+      if (selectedExt && e.extension.trim().toLowerCase() !== selectedExt) return false;
+      return matchesDiffFileFilter(e, searchText, filterScope);
     });
-  }, [report, statusFilter, searchText]);
+  }, [report, statusFilter, selectedExt, searchText, filterScope]);
+
+  const topExtensions = useMemo(
+    () => (report ? getTopDiffExtensions(report.entries, 6) : []),
+    [report],
+  );
 
   const treeRoots = useMemo(() => buildDiffTree(filteredEntries), [filteredEntries]);
 
@@ -272,12 +285,12 @@ export const FolderDiffModal: React.FC = () => {
     [treeRoots, expandedFolders],
   );
 
-  // Auto-expand matching folders while searching
+  // Auto-expand matching folders while searching or filtering by extension
   useEffect(() => {
-    if (searchText.trim()) {
+    if (searchText.trim() || selectedExt) {
       setExpandedFolders(new Set(collectAllFolderPaths(treeRoots)));
     }
-  }, [searchText, treeRoots]);
+  }, [searchText, selectedExt, treeRoots]);
 
   const activeFileEntry = useMemo(() => {
     if (activeTab === 'tree') return null;
@@ -417,6 +430,88 @@ export const FolderDiffModal: React.FC = () => {
     ignoreWhitespace,
   ]);
 
+  const openCustomPairTab = useCallback(
+    (leftEntry: FolderDiffEntry, rightEntry: FolderDiffEntry) => {
+      if (!leftEntry.left_path || !rightEntry.right_path) {
+        pushToast('error', 'Cần 1 tệp bên Trái và 1 tệp bên Phải hợp lệ để ghép cặp so sánh');
+        return;
+      }
+      const paired = createPairedDiffEntry(leftEntry, rightEntry);
+      setCustomPairs((prev) => ({ ...prev, [paired.rel_path]: paired }));
+      setOpenFileTabs((prev) => (prev.includes(paired.rel_path) ? prev : [...prev, paired.rel_path]));
+      setActiveTab(paired.rel_path);
+      setPairingSource(null);
+    },
+    [pushToast],
+  );
+
+  useEffect(() => {
+    if (!folderDiffOpen || activeTab !== 'tree') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        e.stopPropagation();
+        fileFilterInputRef.current?.focus();
+        fileFilterInputRef.current?.select();
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'p') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) {
+          return;
+        }
+        e.preventDefault();
+
+        if (checkedPairCandidate) {
+          openCustomPairTab(checkedPairCandidate.left, checkedPairCandidate.right);
+          return;
+        }
+
+        if (selectedRowKey?.startsWith('file:') && report) {
+          const relPath = selectedRowKey.slice('file:'.length);
+          const selectedEntry = report.entries.find((ent) => ent.rel_path === relPath);
+          if (selectedEntry) {
+            if (pairingSource) {
+              if (pairingSource.side === 'left' && selectedEntry.right_path) {
+                openCustomPairTab(pairingSource.entry, selectedEntry);
+              } else if (pairingSource.side === 'right' && selectedEntry.left_path) {
+                openCustomPairTab(selectedEntry, pairingSource.entry);
+              } else {
+                pushToast('info', 'Hãy chọn tệp ở phía đối diện để ghép cặp so sánh');
+              }
+              return;
+            }
+            const sourceSide: 'left' | 'right' = selectedEntry.left_path ? 'left' : 'right';
+            setPairingSource({ side: sourceSide, entry: selectedEntry });
+            pushToast(
+              'info',
+              `Đã chọn "${selectedEntry.name}" để ghép cặp — chọn tệp còn lại rồi nhấn Alt+P`,
+            );
+            return;
+          }
+        }
+
+        pushToast(
+          'info',
+          'Tick chọn 1 tệp bên Trái và 1 tệp bên Phải (hoặc chọn 1 dòng tệp) rồi nhấn Alt+P',
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    folderDiffOpen,
+    activeTab,
+    checkedPairCandidate,
+    selectedRowKey,
+    report,
+    pairingSource,
+    openCustomPairTab,
+    pushToast,
+  ]);
+
   if (!folderDiffOpen) return null;
 
   const pickDirectory = async (side: 'left' | 'right') => {
@@ -454,6 +549,7 @@ export const FolderDiffModal: React.FC = () => {
     setDirtyTabs(new Set());
     setCustomPairs({});
     setPairingSource(null);
+    setSelectedExt(null);
     try {
       const res = await tauriApi.startFolderDiff(
         params.left.trim(),
@@ -612,18 +708,6 @@ export const FolderDiffModal: React.FC = () => {
   const openFileDiffTab = (relPath: string) => {
     setOpenFileTabs((prev) => (prev.includes(relPath) ? prev : [...prev, relPath]));
     setActiveTab(relPath);
-  };
-
-  const openCustomPairTab = (leftEntry: FolderDiffEntry, rightEntry: FolderDiffEntry) => {
-    if (!leftEntry.left_path || !rightEntry.right_path) {
-      pushToast('error', 'Cần 1 tệp bên Trái và 1 tệp bên Phải hợp lệ để ghép cặp so sánh');
-      return;
-    }
-    const paired = createPairedDiffEntry(leftEntry, rightEntry);
-    setCustomPairs((prev) => ({ ...prev, [paired.rel_path]: paired }));
-    setOpenFileTabs((prev) => (prev.includes(paired.rel_path) ? prev : [...prev, paired.rel_path]));
-    setActiveTab(paired.rel_path);
-    setPairingSource(null);
   };
 
   const closeFileDiffTab = (relPath: string) => {
@@ -1535,17 +1619,76 @@ export const FolderDiffModal: React.FC = () => {
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
                   <input
+                    ref={fileFilterInputRef}
                     type="text"
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="Lọc đường dẫn..."
-                    className="pl-7 pr-2 py-1 text-xs rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] w-44 focus:outline-none focus:border-[var(--accent)]"
+                    placeholder={
+                      filterScope === 'name'
+                        ? 'Lọc tên file (VD: *.vb, !*.designer.vb)...'
+                        : 'Lọc đường dẫn (VD: Orders/*)...'
+                    }
+                    title="Lọc theo tên file hoặc đường dẫn (Ctrl+F). Hỗ trợ wildcard *, ?, nhiều mẫu cách bởi dấu phẩy và loại trừ bằng !"
+                    className="pl-7 pr-6 py-1 text-xs rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] w-56 focus:outline-none focus:border-[var(--accent)]"
                   />
+                  {searchText && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchText('')}
+                      title="Xóa bộ lọc tên file"
+                      aria-label="Xóa bộ lọc tên file"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setFilterScope((s) => (s === 'name' ? 'path' : 'name'))}
+                  title={
+                    filterScope === 'name'
+                      ? 'Đang lọc theo Tên file (click để chuyển sang Đường dẫn)'
+                      : 'Đang lọc theo Đường dẫn (click để chuyển sang Tên file)'
+                  }
+                  className="px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  {filterScope === 'name' ? 'Tên file' : 'Đường dẫn'}
+                </button>
+
+                {(searchText.trim() || selectedExt) && (
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-mono tabular-nums">
+                    {filteredEntries.length}/{report.summary.total}
+                  </span>
+                )}
+
+                {topExtensions.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    {topExtensions.map(({ ext, count }) => {
+                      const active = selectedExt === ext;
+                      return (
+                        <button
+                          key={ext}
+                          type="button"
+                          onClick={() => setSelectedExt(active ? null : ext)}
+                          title={`Lọc nhanh tệp .${ext}`}
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                              : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          .{ext} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -1557,8 +1700,8 @@ export const FolderDiffModal: React.FC = () => {
                   }}
                   title={
                     checkedPairCandidate
-                      ? `So sánh ${checkedPairCandidate.left.name} ↔ ${checkedPairCandidate.right.name}`
-                      : 'Tick chọn 1 tệp bên Trái và 1 tệp bên Phải để so sánh khác tên'
+                      ? `So sánh ${checkedPairCandidate.left.name} ↔ ${checkedPairCandidate.right.name} (Alt+P)`
+                      : 'Tick chọn 1 tệp bên Trái và 1 tệp bên Phải để so sánh khác tên (Alt+P)'
                   }
                   className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
                     checkedPairCandidate
@@ -1567,7 +1710,7 @@ export const FolderDiffModal: React.FC = () => {
                   }`}
                 >
                   <Link2 className="w-3 h-3" />
-                  <span>So sánh cặp</span>
+                  <span>So sánh cặp (Alt+P)</span>
                 </button>
 
                 <button
@@ -1579,29 +1722,6 @@ export const FolderDiffModal: React.FC = () => {
                   <span>Copy Trái</span>
                   <ArrowRight className="w-3 h-3" />
                   <span>Phải ({checkedEntries.length})</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!checkedPairCandidate}
-                  onClick={() => {
-                    if (checkedPairCandidate) {
-                      openCustomPairTab(checkedPairCandidate.left, checkedPairCandidate.right);
-                    }
-                  }}
-                  title={
-                    checkedPairCandidate
-                      ? `So sánh ${checkedPairCandidate.left.name} ↔ ${checkedPairCandidate.right.name}`
-                      : 'Tick chọn 1 tệp bên Trái và 1 tệp bên Phải để so sánh khác tên'
-                  }
-                  className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
-                    checkedPairCandidate
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
-                      : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                  }`}
-                >
-                  <Link2 className="w-3 h-3" />
-                  <span>So sánh cặp</span>
                 </button>
 
                 <button

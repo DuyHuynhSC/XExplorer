@@ -96,4 +96,18 @@ describe('FolderDiffModal', () => {
       (screen.getByPlaceholderText('Đường dẫn thư mục bên Phải...') as HTMLInputElement).value,
     ).toBe('C:\\FolderRight');
   });
+
+  it('shows guidance toast when Alt+P is pressed without selected files', () => {
+    useExplorerStore.setState({ toasts: [] });
+    render(<FolderDiffModal />);
+
+    act(() => {
+      useExplorerStore.getState().openFolderDiff('C:\\A', 'C:\\B');
+    });
+
+    fireEvent.keyDown(window, { key: 'p', altKey: true });
+
+    const toasts = useExplorerStore.getState().toasts;
+    expect(toasts.some((t) => t.message.includes('Alt+P'))).toBe(true);
+  });
 });

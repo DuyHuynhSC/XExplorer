@@ -15,9 +15,11 @@ import {
   RotateCcw,
   Rows2,
   Save,
+  Search,
   Sparkles,
   Undo2,
   UnfoldVertical,
+  X,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
@@ -35,6 +37,12 @@ import {
   formatWhitespaceTokens,
   type InlineToken,
 } from '../../utils/diffView';
+import {
+  findSideBySideMatches,
+  findUnifiedMatches,
+  splitTextByMatches,
+  type DiffSearchSideScope,
+} from '../../utils/diffSearch';
 import { isCustomPairTabKey } from '../../utils/diffPairing';
 import { formatBytes, formatDateTime } from '../../utils/format';
 import { DiffOverviewBar } from './DiffOverviewBar';
@@ -107,6 +115,11 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   const [selectedRowIndex, setSelectedRowIndex] = useState<number | null>(null);
   const [showLineDetail, setShowLineDetail] = useState(true);
   const [showDetailWhitespace, setShowDetailWhitespace] = useState(true);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
+  const [findSideScope, setFindSideScope] = useState<DiffSearchSideScope>('both');
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
 
   const isCustomPair = entry ? isCustomPairTabKey(entry.rel_path) : false;
   const displayLabel = entry ? (isCustomPair ? entry.name : entry.rel_path) : '';
@@ -117,6 +130,7 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
   );
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
   const rafScrollRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -130,6 +144,9 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     setDirtyRight(false);
     setUndoStack([]);
     setSelectedRowIndex(null);
+    setFindOpen(false);
+    setFindQuery('');
+    setActiveMatchIndex(0);
   }, [entry?.rel_path]);
 
   useEffect(() => {
@@ -324,6 +341,64 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     estimateSize: () => 22,
     overscan: 20,
   });
+
+  const searchMatches = useMemo(() => {
+    if (!findOpen || !findQuery || diffResult?.status !== 'ok') return [];
+    if (viewMode === 'side-by-side') {
+      return findSideBySideMatches(
+        displaySideRows,
+        findQuery,
+        findCaseSensitive,
+        findSideScope,
+      );
+    }
+    return findUnifiedMatches(displayUnifiedRows, findQuery, findCaseSensitive);
+  }, [
+    findOpen,
+    findQuery,
+    findCaseSensitive,
+    findSideScope,
+    diffResult?.status,
+    viewMode,
+    displaySideRows,
+    displayUnifiedRows,
+  ]);
+
+  const matchesByRowSide = useMemo(() => {
+    const map = new Map<
+      string,
+      Array<{ start: number; end: number; matchIndex: number }>
+    >();
+    searchMatches.forEach((m, idx) => {
+      const key = `${m.rowIndex}:${m.side}`;
+      const list = map.get(key) ?? [];
+      list.push({ start: m.start, end: m.end, matchIndex: idx });
+      map.set(key, list);
+    });
+    return map;
+  }, [searchMatches]);
+
+  const jumpToMatch = (nextIdx: number) => {
+    if (searchMatches.length === 0) return;
+    const wrapped =
+      ((nextIdx % searchMatches.length) + searchMatches.length) %
+      searchMatches.length;
+    setActiveMatchIndex(wrapped);
+    const target = searchMatches[wrapped];
+    virtualizer.scrollToIndex(target.rowIndex, { align: 'center' });
+    setSelectedRowIndex(target.rowIndex);
+  };
+
+  useEffect(() => {
+    if (searchMatches.length === 0) {
+      setActiveMatchIndex(0);
+      return;
+    }
+    setActiveMatchIndex(0);
+    const first = searchMatches[0];
+    virtualizer.scrollToIndex(first.rowIndex, { align: 'center' });
+    setSelectedRowIndex(first.rowIndex);
+  }, [findQuery, findCaseSensitive, findSideScope, viewMode, searchMatches.length]);
 
   const updateViewportPct = () => {
     const el = scrollRef.current;
@@ -590,6 +665,28 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && findOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setFindOpen(false);
+        return;
+      }
+      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFindOpen(true);
+        setTimeout(() => {
+          findInputRef.current?.focus();
+          findInputRef.current?.select();
+        }, 0);
+        return;
+      }
+      if (e.key === 'F3' && findOpen && searchMatches.length > 0) {
+        e.preventDefault();
+        jumpToMatch(activeMatchIndex + (e.shiftKey ? -1 : 1));
+        return;
+      }
       if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 's') {
         if (isDirty) {
           e.preventDefault();
@@ -612,15 +709,19 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
       if (diffResult?.status !== 'ok') return;
       if (e.key === 'F7' || (e.altKey && e.key === 'ArrowDown')) {
         e.preventDefault();
+        jumpToMatch(0);
         jumpToHunk(activeHunk + (e.shiftKey ? -1 : 1));
       } else if (e.altKey && e.key === 'ArrowUp') {
         e.preventDefault();
         jumpToHunk(activeHunk - 1);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [
+    findOpen,
+    searchMatches,
+    activeMatchIndex,
     diffResult?.status,
     activeHunk,
     hunkDisplayIndices,
@@ -896,6 +997,31 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
             </button>
           </div>
 
+          <button
+            type="button"
+            onClick={() => {
+              setFindOpen((v) => {
+                const next = !v;
+                if (next) {
+                  setTimeout(() => {
+                    findInputRef.current?.focus();
+                    findInputRef.current?.select();
+                  }, 0);
+                }
+                return next;
+              });
+            }}
+            title="Tìm nội dung trong tệp (Ctrl+F)"
+            className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer ${
+              findOpen
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span>Tìm</span>
+          </button>
+
           {canAskAi && (
             <button
               type="button"
@@ -909,6 +1035,125 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
           )}
         </div>
       </div>
+
+      {/* Find Bar (Ctrl+F) */}
+      {findOpen && (
+        <div
+          className="shrink-0 px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <div className="flex items-center gap-1.5 flex-1 min-w-[220px] max-w-md">
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input
+                ref={findInputRef}
+                type="text"
+                value={findQuery}
+                onChange={(e) => setFindQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    jumpToMatch(activeMatchIndex + (e.shiftKey ? -1 : 1));
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setFindOpen(false);
+                  }
+                }}
+                placeholder="Tìm nội dung trong file (Enter: tiếp, Shift+Enter: trước)..."
+                className="w-full pl-7 pr-6 py-1 text-xs rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+              {findQuery && (
+                <button
+                  type="button"
+                  onClick={() => setFindQuery('')}
+                  title="Xóa từ khóa"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            <span className="text-[11px] font-mono tabular-nums text-[var(--text-secondary)] min-w-[48px] text-center">
+              {searchMatches.length > 0
+                ? `${activeMatchIndex + 1}/${searchMatches.length}`
+                : '0/0'}
+            </span>
+
+            <button
+              type="button"
+              disabled={searchMatches.length === 0}
+              onClick={() => jumpToMatch(activeMatchIndex - 1)}
+              title="Kết quả trước (Shift+Enter / Shift+F3)"
+              className="p-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer disabled:opacity-40"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={searchMatches.length === 0}
+              onClick={() => jumpToMatch(activeMatchIndex + 1)}
+              title="Kết quả tiếp theo (Enter / F3)"
+              className="p-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer disabled:opacity-40"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFindCaseSensitive((v) => !v)}
+              title="Phân biệt chữ HOA / thường"
+              className={`px-1.5 py-0.5 rounded border text-[11px] font-mono cursor-pointer ${
+                findCaseSensitive
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                  : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              Aa
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {viewMode === 'side-by-side' && (
+              <div className="flex items-center bg-[var(--bg-muted)] border border-[var(--border-subtle)] rounded p-0.5 text-[11px]">
+                {(
+                  [
+                    { id: 'both', label: 'Cả hai' },
+                    { id: 'left', label: 'Trái' },
+                    { id: 'right', label: 'Phải' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setFindSideScope(opt.id)}
+                    className={`px-2 py-0.5 rounded cursor-pointer ${
+                      findSideScope === opt.id
+                        ? 'bg-[var(--accent)] text-slate-950 font-medium'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setFindOpen(false)}
+              title="Đóng tìm kiếm (Esc)"
+              aria-label="Đóng tìm kiếm nội dung"
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Viewer Body */}
       <div className="flex-1 min-h-0 relative">
@@ -1129,22 +1374,51 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                           {r.leftType === 'removed' ? '-' : ''}
                         </span>
                         <pre className="flex-1 min-w-0 whitespace-pre overflow-hidden text-ellipsis pr-2">
-                          {inline ? (
-                            renderInlineTokens(inline.left, 'bg-rose-500/35')
-                          ) : syntaxHighlight && langInfo && r.leftText ? (
-                            <span
-                              dangerouslySetInnerHTML={{
-                                __html:
-                                  highlightSingleLine(r.leftText, langInfo.language) ??
-                                  r.leftText
-                                    .replace(/&/g, '&amp;')
-                                    .replace(/</g, '&lt;')
-                                    .replace(/>/g, '&gt;'),
-                              }}
-                            />
-                          ) : (
-                            r.leftText ?? ''
-                          )}
+                          {(() => {
+                            const leftMatches = findOpen && findQuery
+                              ? matchesByRowSide.get(`${vItem.index}:left`)
+                              : undefined;
+                            if (leftMatches && leftMatches.length > 0 && r.leftText !== null) {
+                              return splitTextByMatches(
+                                r.leftText,
+                                leftMatches,
+                                activeMatchIndex,
+                              ).map((seg, i) =>
+                                seg.matched ? (
+                                  <span
+                                    key={i}
+                                    className={
+                                      seg.active
+                                        ? 'bg-orange-400 text-slate-950 font-semibold rounded-[2px]'
+                                        : 'bg-amber-400/35 text-amber-100 rounded-[2px]'
+                                    }
+                                  >
+                                    {seg.text}
+                                  </span>
+                                ) : (
+                                  <span key={i}>{seg.text}</span>
+                                ),
+                              );
+                            }
+                            if (inline) {
+                              return renderInlineTokens(inline.left, 'bg-rose-500/35');
+                            }
+                            if (syntaxHighlight && langInfo && r.leftText) {
+                              return (
+                                <span
+                                  dangerouslySetInnerHTML={{
+                                    __html:
+                                      highlightSingleLine(r.leftText, langInfo.language) ??
+                                      r.leftText
+                                        .replace(/&/g, '&amp;')
+                                        .replace(/</g, '&lt;')
+                                        .replace(/>/g, '&gt;'),
+                                  }}
+                                />
+                              );
+                            }
+                            return r.leftText ?? '';
+                          })()}
                         </pre>
                       </div>
 
@@ -1192,22 +1466,51 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                           {r.rightType === 'added' ? '+' : ''}
                         </span>
                         <pre className="flex-1 min-w-0 whitespace-pre overflow-hidden text-ellipsis pr-2">
-                          {inline ? (
-                            renderInlineTokens(inline.right, 'bg-emerald-500/35')
-                          ) : syntaxHighlight && langInfo && r.rightText ? (
-                            <span
-                              dangerouslySetInnerHTML={{
-                                __html:
-                                  highlightSingleLine(r.rightText, langInfo.language) ??
-                                  r.rightText
-                                    .replace(/&/g, '&amp;')
-                                    .replace(/</g, '&lt;')
-                                    .replace(/>/g, '&gt;'),
-                              }}
-                            />
-                          ) : (
-                            r.rightText ?? ''
-                          )}
+                          {(() => {
+                            const rightMatches = findOpen && findQuery
+                              ? matchesByRowSide.get(`${vItem.index}:right`)
+                              : undefined;
+                            if (rightMatches && rightMatches.length > 0 && r.rightText !== null) {
+                              return splitTextByMatches(
+                                r.rightText,
+                                rightMatches,
+                                activeMatchIndex,
+                              ).map((seg, i) =>
+                                seg.matched ? (
+                                  <span
+                                    key={i}
+                                    className={
+                                      seg.active
+                                        ? 'bg-orange-400 text-slate-950 font-semibold rounded-[2px]'
+                                        : 'bg-amber-400/35 text-amber-100 rounded-[2px]'
+                                    }
+                                  >
+                                    {seg.text}
+                                  </span>
+                                ) : (
+                                  <span key={i}>{seg.text}</span>
+                                ),
+                              );
+                            }
+                            if (inline) {
+                              return renderInlineTokens(inline.right, 'bg-emerald-500/35');
+                            }
+                            if (syntaxHighlight && langInfo && r.rightText) {
+                              return (
+                                <span
+                                  dangerouslySetInnerHTML={{
+                                    __html:
+                                      highlightSingleLine(r.rightText, langInfo.language) ??
+                                      r.rightText
+                                        .replace(/&/g, '&amp;')
+                                        .replace(/</g, '&lt;')
+                                        .replace(/>/g, '&gt;'),
+                                  }}
+                                />
+                              );
+                            }
+                            return r.rightText ?? '';
+                          })()}
                         </pre>
                       </div>
                     </div>
@@ -1301,20 +1604,48 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
                       {line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}
                     </span>
                     <pre className="flex-1 min-w-0 whitespace-pre overflow-hidden text-ellipsis pr-2">
-                      {syntaxHighlight && langInfo && line.text ? (
-                        <span
-                          dangerouslySetInnerHTML={{
-                            __html:
-                              highlightSingleLine(line.text, langInfo.language) ??
-                              line.text
-                                .replace(/&/g, '&amp;')
-                                .replace(/</g, '&lt;')
-                                .replace(/>/g, '&gt;'),
-                          }}
-                        />
-                      ) : (
-                        line.text
-                      )}
+                      {(() => {
+                        const unifiedMatches = findOpen && findQuery
+                          ? matchesByRowSide.get(`${vItem.index}:unified`)
+                          : undefined;
+                        if (unifiedMatches && unifiedMatches.length > 0) {
+                          return splitTextByMatches(
+                            line.text,
+                            unifiedMatches,
+                            activeMatchIndex,
+                          ).map((seg, i) =>
+                            seg.matched ? (
+                              <span
+                                key={i}
+                                className={
+                                  seg.active
+                                    ? 'bg-orange-400 text-slate-950 font-semibold rounded-[2px]'
+                                    : 'bg-amber-400/35 text-amber-100 rounded-[2px]'
+                                }
+                              >
+                                {seg.text}
+                              </span>
+                            ) : (
+                              <span key={i}>{seg.text}</span>
+                            ),
+                          );
+                        }
+                        if (syntaxHighlight && langInfo && line.text) {
+                          return (
+                            <span
+                              dangerouslySetInnerHTML={{
+                                __html:
+                                  highlightSingleLine(line.text, langInfo.language) ??
+                                  line.text
+                                    .replace(/&/g, '&amp;')
+                                    .replace(/</g, '&lt;')
+                                    .replace(/>/g, '&gt;'),
+                              }}
+                            />
+                          );
+                        }
+                        return line.text;
+                      })()}
                     </pre>
                   </div>
                 );
