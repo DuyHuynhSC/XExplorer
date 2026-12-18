@@ -79,23 +79,58 @@ fn is_hidden_entry(_meta: &fs::Metadata) -> bool {
     false
 }
 
-fn matches_ignore_pattern(name: &str, patterns: &[String]) -> bool {
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_idx: Option<usize> = None;
+    let mut match_idx = 0usize;
+
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_idx = Some(pi);
+            match_idx = ti;
+            pi += 1;
+        } else if let Some(si) = star_idx {
+            pi = si + 1;
+            match_idx += 1;
+            ti = match_idx;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+
+    pi == p.len()
+}
+
+fn matches_ignore_pattern(name: &str, rel_path: Option<&str>, patterns: &[String]) -> bool {
     let name_lower = name.to_lowercase();
+    let rel_lower = rel_path.map(|r| r.replace('\\', "/").to_lowercase());
+
     patterns.iter().any(|raw| {
-        let pat = raw.trim().to_lowercase();
+        let pat = raw
+            .trim()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase();
         if pat.is_empty() {
             return false;
         }
-        if let Some(ext_part) = pat.strip_prefix("*.") {
-            return name_lower.ends_with(&format!(".{}", ext_part));
+        if pat.contains('/') {
+            if let Some(ref rel) = rel_lower {
+                let normalized_pat = pat.trim_start_matches('/');
+                return wildcard_match(normalized_pat, rel);
+            }
+            return false;
         }
-        if pat.starts_with('*') && pat.ends_with('*') && pat.len() > 2 {
-            return name_lower.contains(&pat[1..pat.len() - 1]);
-        }
-        if let Some(prefix) = pat.strip_suffix('*') {
-            return name_lower.starts_with(prefix);
-        }
-        name_lower == pat
+        wildcard_match(&pat, &name_lower)
     })
 }
 
@@ -125,7 +160,8 @@ fn scan_directory_files(
                 return true;
             }
             let name = e.file_name().to_string_lossy();
-            if matches_ignore_pattern(&name, &options.ignore_patterns) {
+            let rel = e.path().strip_prefix(root).ok().map(normalize_rel_path);
+            if matches_ignore_pattern(&name, rel.as_deref(), &options.ignore_patterns) {
                 return false;
             }
             if !options.include_hidden {
@@ -1319,6 +1355,69 @@ mod tests {
         fs::copy(left.join("a.txt"), right.join("a.txt")).unwrap();
         let same_entry = recheck_diff_entry_sync(&left, &right, "a.txt", "content");
         assert_eq!(same_entry.status, "identical");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn test_matches_ignore_pattern_wildcards() {
+        let patterns = vec![
+            "*Records".to_string(),
+            "*.pdb".to_string(),
+            "prefix*".to_string(),
+            "*mid*".to_string(),
+            "JUC*Records".to_string(),
+            "test_?.vb".to_string(),
+            "bin".to_string(),
+            "TrailingSlash/".to_string(),
+            "APP/*Records".to_string(),
+        ];
+
+        assert!(matches_ignore_pattern("JUCETF1Records", None, &patterns));
+        assert!(matches_ignore_pattern("records", None, &patterns));
+        assert!(!matches_ignore_pattern("RecordsBackup", None, &patterns));
+
+        assert!(matches_ignore_pattern("app.pdb", None, &patterns));
+        assert!(matches_ignore_pattern("prefix_123", None, &patterns));
+        assert!(matches_ignore_pattern("some_mid_name", None, &patterns));
+        assert!(matches_ignore_pattern("test_a.vb", None, &patterns));
+        assert!(!matches_ignore_pattern("test_ab.vb", None, &patterns));
+        assert!(matches_ignore_pattern("bin", None, &patterns));
+        assert!(!matches_ignore_pattern("binary", None, &patterns));
+        assert!(matches_ignore_pattern("TrailingSlash", None, &patterns));
+        assert!(matches_ignore_pattern(
+            "JUCETF1Records",
+            Some("APP/JUCETF1Records"),
+            &patterns
+        ));
+    }
+
+    #[test]
+    fn test_scan_directory_files_ignores_suffix_wildcard_folder() {
+        let root = make_temp_dir("ignore_suffix_wildcard");
+        let ignored_dir = root.join("APP").join("JUCETF1").join("JUCETF1Records");
+        let kept_dir = root.join("APP").join("JUCETF1");
+        fs::create_dir_all(&ignored_dir).unwrap();
+        fs::write(ignored_dir.join("AssemblyInfo.vb"), "ignored").unwrap();
+        fs::write(ignored_dir.join("JUCETF1Records.vbproj"), "ignored").unwrap();
+        fs::write(kept_dir.join("Main.vb"), "kept").unwrap();
+
+        let options = FolderDiffOptions {
+            recursive: true,
+            include_hidden: false,
+            compare_mode: "content".to_string(),
+            ignore_patterns: vec!["*Records".to_string()],
+        };
+        let cancel = AtomicBool::new(false);
+        let (files, cancelled) = scan_directory_files(&root, &options, &cancel, &|_, _| {});
+
+        assert!(!cancelled);
+        assert_eq!(
+            files.get("app/jucetf1/main.vb").map(|f| f.rel_path.as_str()),
+            Some("APP/JUCETF1/Main.vb")
+        );
+        assert!(!files.contains_key("app/jucetf1/jucetf1records/assemblyinfo.vb"));
+        assert!(!files.contains_key("app/jucetf1/jucetf1records/jucetf1records.vbproj"));
 
         fs::remove_dir_all(&root).unwrap();
     }
