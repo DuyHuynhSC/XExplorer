@@ -181,6 +181,7 @@ interface ExplorerStore {
   batchRenameOpen: boolean;
   batchRenamePaths: string[];
   systemSettingsOpen: boolean;
+  ftpManagerOpen: boolean;
   folderDiffOpen: boolean;
   folderDiffLeft: string;
   folderDiffRight: string;
@@ -288,6 +289,8 @@ interface ExplorerStore {
   openBatchRename: (paths: string[]) => void;
   closeBatchRename: () => void;
   openSystemSettings: () => void;
+  openFtpManager: () => void;
+  closeFtpManager: () => void;
   closeSystemSettings: () => void;
   openFolderDiff: (left?: string, right?: string, options?: { autoRun?: boolean }) => void;
   closeFolderDiff: () => void;
@@ -397,6 +400,7 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     batchRenameOpen: false,
     batchRenamePaths: [],
     systemSettingsOpen: false,
+    ftpManagerOpen: false,
     folderDiffOpen: false,
     folderDiffLeft: '',
     folderDiffRight: '',
@@ -1488,6 +1492,14 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
 
     closeFolderDiff: () => {
       set({ folderDiffOpen: false, folderDiffAutoRun: false });
+    },
+
+    openFtpManager: () => {
+      set({ ftpManagerOpen: true });
+    },
+
+    closeFtpManager: () => {
+      set({ ftpManagerOpen: false });
     },
 
     setFolderComparePendingLeft: (path) => {

@@ -4,6 +4,7 @@ mod context_menu;
 mod disk_analyzer;
 mod folder_diff;
 mod fs_ops;
+mod ftp_cleaner;
 mod models;
 mod native_drag;
 mod office_preview;
@@ -19,6 +20,7 @@ use ai_client::AiManager;
 use disk_analyzer::DiskAnalyzerManager;
 use folder_diff::FolderDiffManager;
 use fs_ops::FolderSizeManager;
+use ftp_cleaner::FtpManagerState;
 use search::SearchManager;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -59,6 +61,7 @@ pub fn run() {
         .manage(DiskAnalyzerManager::new())
         .manage(FolderDiffManager::new())
         .manage(FolderSizeManager::new())
+        .manage(FtpManagerState::new())
         .manage(AiManager::new())
         .manage(GlobalHotkeyManager::new())
         .manage(PendingCliPath::new(initial_cli_dir))
@@ -78,10 +81,17 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
+            let ftp_i = MenuItem::with_id(
+                app,
+                "ftp_manager",
+                "Quản lý & Dọn dẹp FTP",
+                true,
+                None::<&str>,
+            )?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Thoát hoàn toàn", true, None::<&str>)?;
 
-            let menu = Menu::with_items(app, &[&show_i, &disk_i, &updater_i, &sep, &quit_i])?;
+            let menu = Menu::with_items(app, &[&show_i, &disk_i, &updater_i, &ftp_i, &sep, &quit_i])?;
 
             let mut builder = TrayIconBuilder::new()
                 .menu(&menu)
@@ -96,6 +106,10 @@ pub fn run() {
                     "updater" => {
                         show_and_focus_main(app);
                         let _ = app.emit("tray-action", "updater");
+                    }
+                    "ftp_manager" => {
+                        show_and_focus_main(app);
+                        let _ = app.emit("tray-action", "ftp_manager");
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -200,6 +214,14 @@ pub fn run() {
             win_integration::set_explorer_context_menu,
             win_integration::set_global_hotkey,
             win_integration::take_pending_cli_path,
+            ftp_cleaner::load_ftp_profiles,
+            ftp_cleaner::save_ftp_profiles,
+            ftp_cleaner::import_workmanagement_ftp_config,
+            ftp_cleaner::ftp_test_connection,
+            ftp_cleaner::ftp_list_folders,
+            ftp_cleaner::ftp_scan_candidates,
+            ftp_cleaner::ftp_execute_cleanup,
+            ftp_cleaner::ftp_cancel_op,
         ])
         .run(tauri::generate_context!())
         .expect("error while running XExplorer");

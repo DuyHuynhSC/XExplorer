@@ -452,3 +452,108 @@ pub struct SyncDiffResult {
     pub succeeded: Vec<String>,
     pub failed: Vec<(String, String)>,
 }
+
+// ── FTP Manager & Cleaner ──────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FtpSiteProfile {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    #[serde(default = "default_ftp_port")]
+    pub port: u16,
+    #[serde(default = "default_encryption_mode")]
+    pub encryption_mode: String, // "Plain" | "Explicit" | "Implicit"
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String, // DPAPI encrypted ("ENC:DPAPI:...") on disk; plaintext in IPC or masked
+    #[serde(default)]
+    pub use_proxy: bool,
+    #[serde(default)]
+    pub proxy_host: String,
+    #[serde(default = "default_proxy_port")]
+    pub proxy_port: u16,
+    #[serde(default)]
+    pub proxy_user: String,
+    #[serde(default)]
+    pub proxy_password: String,
+    #[serde(default)]
+    pub remote_paths: Vec<String>,
+    #[serde(default)]
+    pub remote_path_retention_days: std::collections::HashMap<String, i32>,
+    #[serde(default = "default_retention_days")]
+    pub retention_days: i32,
+    #[serde(default)]
+    pub exclude_patterns: String,
+    #[serde(default)]
+    pub include_extensions: String,
+    #[serde(default)]
+    pub min_file_size_mb: f64,
+    #[serde(default = "default_true")]
+    pub enable_backup: bool,
+    #[serde(default)]
+    pub local_backup_path: String,
+}
+
+fn default_ftp_port() -> u16 {
+    21
+}
+fn default_proxy_port() -> u16 {
+    8080
+}
+fn default_encryption_mode() -> String {
+    "Plain".to_string()
+}
+fn default_retention_days() -> i32 {
+    1
+}
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FtpFileCandidate {
+    pub profile_id: String,
+    pub profile_name: String,
+    pub full_path: String,
+    pub file_name: String,
+    pub size: u64,
+    pub size_mb: f64,
+    pub modified_ms: i64,
+    pub modified_display: String,
+    pub retention_days: i32,
+    pub status: String,
+    pub is_selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FtpFolderEntry {
+    pub name: String,
+    pub full_path: String,
+    pub has_children: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FtpProgressEvent {
+    pub phase: String, // "scan" | "cleanup" | "test"
+    pub profile_name: String,
+    pub current: usize,
+    pub total: usize,
+    pub current_item: String,
+    pub message: String,
+    pub level: String, // "info" | "success" | "warn" | "error"
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FtpCleanupSummary {
+    pub total_selected: usize,
+    pub backed_up: usize,
+    pub deleted: usize,
+    pub failed: usize,
+    pub skipped: usize,
+    pub cancelled: bool,
+    pub backup_session_dir: Option<String>,
+    pub updated_statuses: Vec<(String, String, String)>, // (profile_id, full_path, new_status)
+}

@@ -29,6 +29,11 @@ import type {
   FolderDiffReport,
   FolderSizeUpdate,
   FolderStats,
+  FtpCleanupSummary,
+  FtpFileCandidate,
+  FtpFolderEntry,
+  FtpProgressEvent,
+  FtpSiteProfile,
   OfficePreview,
   QuickAccessItem,
   SearchBatchPayload,
@@ -306,4 +311,31 @@ export const tauriApi = {
       leftPath: leftPath ?? null,
       rightPath: rightPath ?? null,
     }),
+
+  loadFtpProfiles: () => invoke<FtpSiteProfile[]>('load_ftp_profiles'),
+
+  saveFtpProfiles: (profiles: FtpSiteProfile[]) =>
+    invoke<FtpSiteProfile[]>('save_ftp_profiles', { profiles }),
+
+  importWorkmanagementFtpConfig: (filePath: string) =>
+    invoke<FtpSiteProfile[]>('import_workmanagement_ftp_config', { filePath }),
+
+  ftpTestConnection: (profile: FtpSiteProfile) =>
+    invoke<string>('ftp_test_connection', { profile }),
+
+  ftpListFolders: (profile: FtpSiteProfile, parentPath: string) =>
+    invoke<FtpFolderEntry[]>('ftp_list_folders', { profile, parentPath }),
+
+  ftpScanCandidates: (profiles: FtpSiteProfile[]) =>
+    invoke<FtpFileCandidate[]>('ftp_scan_candidates', { profiles }),
+
+  ftpExecuteCleanup: (
+    profiles: FtpSiteProfile[],
+    candidates: FtpFileCandidate[],
+  ) => invoke<FtpCleanupSummary>('ftp_execute_cleanup', { profiles, candidates }),
+
+  ftpCancelOp: () => invoke<void>('ftp_cancel_op'),
+
+  onFtpProgress: (cb: (payload: FtpProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<FtpProgressEvent>('ftp-progress', (e) => cb(e.payload)),
 };

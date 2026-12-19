@@ -28,6 +28,7 @@ import {
   RotateCcw,
   Rows2,
   Save,
+  Server,
   Settings,
   Sparkles,
   Square,
@@ -80,6 +81,7 @@ export const Toolbar: React.FC = () => {
     openBatchRename,
     openSystemSettings,
     openFolderDiff,
+    openFtpManager,
     triggerRefresh,
     pushToast,
     showHiddenFiles,
@@ -721,6 +723,16 @@ export const Toolbar: React.FC = () => {
         >
           <PieChart className="w-3.5 h-3.5" />
           <span className="hidden md:inline">Phân tích ổ đĩa</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={openFtpManager}
+          title="Quản lý & Dọn dẹp FTP / FTPS"
+          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-amber-400 cursor-pointer transition-colors duration-150"
+        >
+          <Server className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">FTP</span>
         </button>
 
         <button

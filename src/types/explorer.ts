@@ -567,3 +567,70 @@ export interface FolderDiffHistoryItem {
     identical: number;
   };
 }
+
+export type FtpEncryptionMode = 'Plain' | 'Explicit' | 'Implicit';
+
+export interface FtpSiteProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  encryption_mode: FtpEncryptionMode;
+  username: string;
+  password: string;
+  use_proxy: boolean;
+  proxy_host: string;
+  proxy_port: number;
+  proxy_user: string;
+  proxy_password: string;
+  remote_paths: string[];
+  remote_path_retention_days: Record<string, number>;
+  retention_days: number;
+  exclude_patterns: string;
+  include_extensions: string;
+  min_file_size_mb: number;
+  enable_backup: boolean;
+  local_backup_path: string;
+}
+
+export interface FtpFileCandidate {
+  profile_id: string;
+  profile_name: string;
+  full_path: string;
+  file_name: string;
+  size: number;
+  size_mb: number;
+  modified_ms: number;
+  modified_display: string;
+  retention_days: number;
+  status: string;
+  is_selected: boolean;
+}
+
+export interface FtpFolderEntry {
+  name: string;
+  full_path: string;
+  has_children: boolean;
+}
+
+export interface FtpProgressEvent {
+  phase: 'scan' | 'cleanup' | 'test' | string;
+  profile_name: string;
+  current: number;
+  total: number;
+  current_item: string;
+  message: string;
+  level: 'info' | 'success' | 'warn' | 'error' | string;
+  done: boolean;
+}
+
+export interface FtpCleanupSummary {
+  total_selected: number;
+  backed_up: number;
+  deleted: number;
+  failed: number;
+  skipped: number;
+  cancelled: boolean;
+  backup_session_dir: string | null;
+  updated_statuses: Array<[string, string, string]>;
+}

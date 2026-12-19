@@ -7,6 +7,7 @@ import { SystemSettingsModal } from './components/Common/SystemSettingsModal';
 import { ToastContainer } from './components/Common/ToastContainer';
 import { FolderDiffModal } from './components/Diff/FolderDiffModal';
 import { DiskAnalyzerModal } from './components/DiskAnalyzer/DiskAnalyzerModal';
+import { FtpManagerModal } from './components/Ftp/FtpManagerModal';
 import { LayoutRenderer } from './components/Layout/LayoutRenderer';
 import { PreviewPanel } from './components/Preview/PreviewPanel';
 import { Sidebar } from './components/Sidebar/Sidebar';
@@ -29,6 +30,7 @@ export const App: React.FC = () => {
     setActiveOp,
     openDiskAnalyzer,
     openUpdater,
+    openFtpManager,
   } = useExplorerStore();
 
   useKeyboardShortcuts();
@@ -66,6 +68,7 @@ export const App: React.FC = () => {
       .onTrayAction((action) => {
         if (action === 'disk_analyzer') openDiskAnalyzer('C:\\');
         else if (action === 'updater') openUpdater();
+        else if (action === 'ftp_manager') openFtpManager();
       })
       .then((fn) => {
         unlistenTray = fn;
@@ -86,7 +89,7 @@ export const App: React.FC = () => {
       if (unlistenTray) unlistenTray();
       if (unlistenCli) unlistenCli();
     };
-  }, [triggerRefresh, setActiveOp, openDiskAnalyzer, openUpdater]);
+  }, [triggerRefresh, setActiveOp, openDiskAnalyzer, openUpdater, openFtpManager]);
 
   useEffect(() => {
     if (!initialized || !isTauri()) return;
@@ -117,6 +120,7 @@ export const App: React.FC = () => {
       <BatchRenameModal />
       <SystemSettingsModal />
       <FolderDiffModal />
+      <FtpManagerModal />
       <FileDragOverlay />
       <ToastContainer />
     </div>
