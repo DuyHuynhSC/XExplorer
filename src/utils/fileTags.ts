@@ -1,4 +1,5 @@
 import type { FileTagMap, TagDefinition } from '../types/explorer';
+import { normalizeWinPathKey } from './format';
 
 export const DEFAULT_TAGS: TagDefinition[] = [
   { id: 'tag-important', name: 'Quan trọng', color: '#EF4444' },
@@ -21,13 +22,7 @@ export const TAG_COLOR_PALETTE: string[] = [
   '#64748B',
 ];
 
-export function normalizeTagPath(path: string): string {
-  const trimmed = path.trim().replace(/\//g, '\\');
-  if (/^[a-zA-Z]:\\?$/.test(trimmed)) {
-    return `${trimmed[0].toLowerCase()}:\\`;
-  }
-  return trimmed.replace(/\\+$/, '').toLowerCase();
-}
+export const normalizeTagPath = normalizeWinPathKey;
 
 export function getTagsForPath(fileTags: FileTagMap | undefined, path: string): string[] {
   if (!fileTags) return [];

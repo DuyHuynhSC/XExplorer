@@ -13,16 +13,17 @@ use crate::models::{
     DriveInfo, FileEntry, FileOpProgress, FilePreview, FolderSizeUpdate, FolderStats,
     QuickAccessItem,
 };
+use crate::util::{now_ms, CancelRegistry};
 
 pub struct FolderSizeManager {
-    active_requests: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    active_requests: CancelRegistry,
     cache: Arc<Mutex<HashMap<String, (u64, Instant)>>>,
 }
 
 impl FolderSizeManager {
     pub fn new() -> Self {
         Self {
-            active_requests: Mutex::new(HashMap::new()),
+            active_requests: CancelRegistry::new(),
             cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -150,8 +151,6 @@ fn extract_unc_share_root(path: &str) -> Option<String> {
 
 #[cfg(windows)]
 fn prompt_smb_login(target_unc: &str, owner_hwnd_val: isize) -> Result<(), String> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::NetworkManagement::WNet::{
@@ -159,10 +158,7 @@ fn prompt_smb_login(target_unc: &str, owner_hwnd_val: isize) -> Result<(), Strin
         RESOURCETYPE_DISK,
     };
 
-    let mut remote_w: Vec<u16> = OsStr::new(target_unc)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let mut remote_w = crate::util::to_wide(target_unc);
     let net_res = NETRESOURCEW {
         dwType: RESOURCETYPE_DISK,
         lpRemoteName: PWSTR(remote_w.as_mut_ptr()),
@@ -193,8 +189,6 @@ fn prompt_smb_login(target_unc: &str, owner_hwnd_val: isize) -> Result<(), Strin
 
 #[cfg(windows)]
 fn enum_unc_shares_once(server_unc: &str, include_hidden: bool) -> Result<Vec<FileEntry>, u32> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
     use windows::core::PWSTR;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::NetworkManagement::WNet::{
@@ -202,10 +196,7 @@ fn enum_unc_shares_once(server_unc: &str, include_hidden: bool) -> Result<Vec<Fi
         RESOURCE_GLOBALNET, WNET_OPEN_ENUM_USAGE,
     };
 
-    let mut remote_w: Vec<u16> = OsStr::new(server_unc)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let mut remote_w = crate::util::to_wide(server_unc);
     let net_res = NETRESOURCEW {
         dwScope: RESOURCE_GLOBALNET,
         dwType: RESOURCETYPE_DISK,
@@ -463,8 +454,6 @@ fn format_network_drive_name(unc_path: &str, drive_short: &str, volume_label: &s
 
 #[cfg(windows)]
 fn read_hkcu_network_drives() -> Vec<(char, String)> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
@@ -472,7 +461,7 @@ fn read_hkcu_network_drives() -> Vec<(char, String)> {
     };
 
     let mut drives = Vec::new();
-    let subkey: Vec<u16> = OsStr::new("Network").encode_wide().chain(Some(0)).collect();
+    let subkey = crate::util::to_wide("Network");
     let mut net_key = HKEY::default();
     let open_res = unsafe {
         RegOpenKeyExW(
@@ -517,7 +506,7 @@ fn read_hkcu_network_drives() -> Vec<(char, String)> {
             continue;
         }
 
-        let sub_w: Vec<u16> = OsStr::new(&sub_name).encode_wide().chain(Some(0)).collect();
+        let sub_w = crate::util::to_wide(&sub_name);
         let mut drive_key = HKEY::default();
         if unsafe { RegOpenKeyExW(net_key, PCWSTR(sub_w.as_ptr()), 0, KEY_READ, &mut drive_key) }
             .is_err()
@@ -525,7 +514,7 @@ fn read_hkcu_network_drives() -> Vec<(char, String)> {
             continue;
         }
 
-        let val_name: Vec<u16> = OsStr::new("RemotePath").encode_wide().chain(Some(0)).collect();
+        let val_name = crate::util::to_wide("RemotePath");
         let mut val_type = REG_VALUE_TYPE::default();
         let mut data_buf = [0u16; 512];
         let mut data_bytes = (data_buf.len() * 2) as u32;
@@ -564,8 +553,6 @@ fn read_hkcu_network_drives() -> Vec<(char, String)> {
 
 #[cfg(windows)]
 fn read_network_shortcuts(existing_mounts: &std::collections::HashSet<String>) -> Vec<DriveInfo> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
     use windows::core::{Interface, PCWSTR};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
@@ -614,7 +601,7 @@ fn read_network_shortcuts(existing_mounts: &std::collections::HashSet<String>) -
         let Ok(pf) = link.cast::<IPersistFile>() else {
             continue;
         };
-        let lnk_w: Vec<u16> = OsStr::new(&lnk_path).encode_wide().chain(Some(0)).collect();
+        let lnk_w = crate::util::to_wide(&lnk_path);
         if unsafe { pf.Load(PCWSTR(lnk_w.as_ptr()), STGM_READ) }.is_err() {
             continue;
         }
@@ -658,8 +645,6 @@ fn read_network_shortcuts(existing_mounts: &std::collections::HashSet<String>) -
 #[cfg(windows)]
 fn get_drives_windows() -> Vec<DriveInfo> {
     use std::collections::HashSet;
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
     use windows::Win32::Storage::FileSystem::{
@@ -687,7 +672,7 @@ fn get_drives_windows() -> Vec<DriveInfo> {
         seen_letters.insert(letter.to_ascii_uppercase());
         let mount = format!("{}:\\", letter);
         let drive_short = format!("{}:", letter);
-        let root_w: Vec<u16> = OsStr::new(&mount).encode_wide().chain(Some(0)).collect();
+        let root_w = crate::util::to_wide(&mount);
 
         let dtype = unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) };
         let kind = match dtype {
@@ -739,7 +724,7 @@ fn get_drives_windows() -> Vec<DriveInfo> {
         };
 
         let mut unc_path = if dtype == DRIVE_REMOTE {
-            let short_w: Vec<u16> = OsStr::new(&drive_short).encode_wide().chain(Some(0)).collect();
+            let short_w = crate::util::to_wide(&drive_short);
             let mut unc_buf = [0u16; 512];
             let mut unc_len = unc_buf.len() as u32;
             let ret = unsafe {
@@ -834,29 +819,7 @@ pub async fn get_drives() -> Vec<DriveInfo> {
     }
     #[cfg(not(windows))]
     {
-        use sysinfo::Disks;
-        let disks = Disks::new_with_refreshed_list();
-        let mut result = Vec::new();
-        for d in disks.list() {
-            let mount = d.mount_point().to_string_lossy().to_string();
-            let raw_name = d.name().to_string_lossy().to_string();
-            let display_name = if raw_name.trim().is_empty() {
-                format!("Local Disk ({})", mount.trim_end_matches('\\'))
-            } else {
-                format!("{} ({})", raw_name, mount.trim_end_matches('\\'))
-            };
-
-            result.push(DriveInfo {
-                name: display_name,
-                mount_point: mount,
-                total_bytes: d.total_space(),
-                available_bytes: d.available_space(),
-                file_system: d.file_system().to_string_lossy().to_string(),
-                kind: format!("{:?}", d.kind()),
-            });
-        }
-        result.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
-        result
+        Vec::new()
     }
 }
 
@@ -940,7 +903,7 @@ pub fn copy_items(
     }
 
     let total = sources.len();
-    let op_id = format!("copy-{}", chrono::Utc::now().timestamp_millis());
+    let op_id = format!("copy-{}", now_ms());
     let mut created = Vec::new();
 
     for (idx, src_str) in sources.iter().enumerate() {
@@ -1048,7 +1011,7 @@ fn move_items_sync(
 
     let dest_norm = normalize_path_cmp(dest);
     let total = sources.len();
-    let op_id = format!("move-{}", chrono::Utc::now().timestamp_millis());
+    let op_id = format!("move-{}", now_ms());
     let mut moved = Vec::new();
 
     for (idx, src_str) in sources.iter().enumerate() {
@@ -1167,7 +1130,7 @@ pub fn batch_rename_items_sync(
     let mut renamed = Vec::new();
     let mut failed = Vec::new();
     let mut staged: Vec<(String, PathBuf, PathBuf)> = Vec::new();
-    let ts = chrono::Utc::now().timestamp_millis();
+    let ts = now_ms();
 
     for (idx, entry) in items.into_iter().enumerate() {
         let trimmed = entry.new_name.trim();
@@ -1243,20 +1206,6 @@ pub fn create_folder(parent_dir: String, name: String) -> Result<String, String>
         return Err(format!("Thư mục '{}' đã tồn tại", trimmed));
     }
     fs::create_dir(&target).map_err(|e| format!("Không thể tạo thư mục: {}", e))?;
-    Ok(target.to_string_lossy().to_string())
-}
-
-#[tauri::command]
-pub fn create_file(parent_dir: String, name: String) -> Result<String, String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err("Tên tệp không được để trống".to_string());
-    }
-    let target = Path::new(&parent_dir).join(trimmed);
-    if target.exists() {
-        return Err(format!("Tệp '{}' đã tồn tại", trimmed));
-    }
-    File::create(&target).map_err(|e| format!("Không thể tạo tệp: {}", e))?;
     Ok(target.to_string_lossy().to_string())
 }
 
@@ -1342,13 +1291,7 @@ pub async fn calculate_folder_sizes(
     request_id: String,
     folder_paths: Vec<String>,
 ) -> Result<(), String> {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    {
-        let mut map = state.active_requests.lock().map_err(|e| e.to_string())?;
-        if let Some(prev) = map.insert(request_id.clone(), cancel_flag.clone()) {
-            prev.store(true, Ordering::Relaxed);
-        }
-    }
+    let cancel_flag = state.active_requests.register(&request_id)?;
 
     let cache_ref = state.cache.clone();
     let rid = request_id.clone();
@@ -1401,11 +1344,7 @@ pub fn cancel_folder_sizes(
     state: State<'_, FolderSizeManager>,
     request_id: String,
 ) -> Result<(), String> {
-    let mut map = state.active_requests.lock().map_err(|e| e.to_string())?;
-    if let Some(flag) = map.remove(&request_id) {
-        flag.store(true, Ordering::Relaxed);
-    }
-    Ok(())
+    state.active_requests.cancel(&request_id)
 }
 
 #[cfg(test)]
@@ -1427,7 +1366,9 @@ mod tests {
     fn test_list_create_rename_delete() {
         let root = make_temp_dir("crud");
         let sub = create_folder(root.to_string_lossy().to_string(), "docs".into()).unwrap();
-        let file = create_file(sub.clone(), "hello.txt".into()).unwrap();
+        let file_path = Path::new(&sub).join("hello.txt");
+        File::create(&file_path).unwrap();
+        let file = file_path.to_string_lossy().to_string();
 
         let entries = list_directory_sync(sub.clone(), true, true, 0).unwrap();
         assert_eq!(entries.len(), 1);

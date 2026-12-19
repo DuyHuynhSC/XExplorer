@@ -1,18 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
-  Archive,
   ArrowDown,
   ArrowUp,
-  File,
-  FileCode2,
-  FileText,
-  Folder,
-  Image,
-  Music,
   Tag,
-  Terminal,
-  Video,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
@@ -28,7 +19,8 @@ import {
   resolveFolderCompareMenu,
   type FolderCompareMenuPlan,
 } from '../../utils/folderCompareContext';
-import { formatBytes, formatDateTime, getBaseName, getFileCategory } from '../../utils/format';
+import { formatBytes, formatDateTime, getBaseName } from '../../utils/format';
+import { renderWindowsFileIcon } from '../Common/WindowsIcons';
 import { FileContextMenu } from './FileContextMenu';
 import { TagPickerPopover } from './TagPickerPopover';
 
@@ -42,151 +34,8 @@ interface FileListProps {
   onRefresh: () => void;
 }
 
-const EXCEL_EXTS = new Set(['xls', 'xlsx', 'xlsm', 'xlsb', 'xltx', 'xltm', 'ods', 'csv', 'tsv']);
-const WORD_EXTS = new Set(['doc', 'docx', 'docm', 'dotx', 'dotm', 'rtf', 'odt']);
-const PPT_EXTS = new Set(['ppt', 'pptx', 'pptm', 'ppsx', 'potx', 'odp']);
-
-type OfficeIconKind = 'excel' | 'word' | 'powerpoint' | 'pdf';
-
-function OfficeFileIcon({ kind, sizeClass }: { kind: OfficeIconKind; sizeClass: string }) {
-  if (kind === 'excel') {
-    return (
-      <svg viewBox="0 0 24 24" className={`${sizeClass} shrink-0`} aria-hidden="true">
-        <path
-          d="M7 2.5h9l4 4V20a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 20V4A1.5 1.5 0 0 1 7 2.5Z"
-          fill="#E8F5EE"
-          stroke="#1D6F42"
-          strokeWidth="1.2"
-        />
-        <path d="M16 2.5v4h4" fill="none" stroke="#1D6F42" strokeWidth="1.2" strokeLinejoin="round" />
-        <path
-          d="M12.5 9.5h5.5M12.5 13h5.5M12.5 16.5h5.5M15.2 9.5v7"
-          stroke="#86C7A3"
-          strokeWidth="1.1"
-          strokeLinecap="round"
-        />
-        <rect x="2.5" y="7" width="11" height="11" rx="2" fill="#1D6F42" />
-        <path
-          d="M5.6 9.8 10.4 15.2M10.4 9.8 5.6 15.2"
-          stroke="#FFFFFF"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-
-  if (kind === 'word') {
-    return (
-      <svg viewBox="0 0 24 24" className={`${sizeClass} shrink-0`} aria-hidden="true">
-        <path
-          d="M7 2.5h9l4 4V20a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 20V4A1.5 1.5 0 0 1 7 2.5Z"
-          fill="#EAF2FF"
-          stroke="#185ABD"
-          strokeWidth="1.2"
-        />
-        <path d="M16 2.5v4h4" fill="none" stroke="#185ABD" strokeWidth="1.2" strokeLinejoin="round" />
-        <path
-          d="M12.5 9.5h5.5M12.5 12.5h5.5M12.5 15.5h5.5"
-          stroke="#8BB4F0"
-          strokeWidth="1.2"
-          strokeLinecap="round"
-        />
-        <rect x="2.5" y="7" width="11" height="11" rx="2" fill="#185ABD" />
-        <path
-          d="M4.7 9.8 6.2 15.2 8 11.2 9.8 15.2 11.3 9.8"
-          fill="none"
-          stroke="#FFFFFF"
-          strokeWidth="1.55"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-
-  if (kind === 'powerpoint') {
-    return (
-      <svg viewBox="0 0 24 24" className={`${sizeClass} shrink-0`} aria-hidden="true">
-        <path
-          d="M7 2.5h9l4 4V20a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 20V4A1.5 1.5 0 0 1 7 2.5Z"
-          fill="#FFF0EB"
-          stroke="#D24726"
-          strokeWidth="1.2"
-        />
-        <path d="M16 2.5v4h4" fill="none" stroke="#D24726" strokeWidth="1.2" strokeLinejoin="round" />
-        <path d="M13 10.5h5v5h-5z" fill="#F4A592" />
-        <rect x="2.5" y="7" width="11" height="11" rx="2" fill="#D24726" />
-        <path
-          d="M6.2 15.2V9.8h2.2a1.7 1.7 0 0 1 0 3.4H6.2"
-          fill="none"
-          stroke="#FFFFFF"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-
-  return (
-    <svg viewBox="0 0 24 24" className={`${sizeClass} shrink-0`} aria-hidden="true">
-      <path
-        d="M6 2.5h9l4.5 4.5V20a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 20V4A1.5 1.5 0 0 1 6 2.5Z"
-        fill="#FEECEC"
-        stroke="#DC2626"
-        strokeWidth="1.2"
-      />
-      <path d="M15 2.5V7h4.5" fill="none" stroke="#DC2626" strokeWidth="1.2" strokeLinejoin="round" />
-      <rect x="3" y="11" width="14" height="7" rx="1.6" fill="#DC2626" />
-      <path
-        d="M5.4 16V13h1.2a1 1 0 0 1 0 2H5.4M8.8 16v-3h1.1a1.5 1.5 0 0 1 0 3H8.8M12.8 16v-3h1.9M12.8 14.5h1.5"
-        fill="none"
-        stroke="#FFFFFF"
-        strokeWidth="1.25"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 export function renderFileIcon(entry: FileEntry, sizeClass = 'w-4 h-4') {
-  if (entry.is_dir) {
-    return <Folder className={`${sizeClass} shrink-0 text-sky-400 fill-sky-400/20`} />;
-  }
-  const ext = entry.extension.toLowerCase();
-  if (EXCEL_EXTS.has(ext)) {
-    return <OfficeFileIcon kind="excel" sizeClass={sizeClass} />;
-  }
-  if (WORD_EXTS.has(ext)) {
-    return <OfficeFileIcon kind="word" sizeClass={sizeClass} />;
-  }
-  if (PPT_EXTS.has(ext)) {
-    return <OfficeFileIcon kind="powerpoint" sizeClass={sizeClass} />;
-  }
-  if (ext === 'pdf') {
-    return <OfficeFileIcon kind="pdf" sizeClass={sizeClass} />;
-  }
-  const cat = getFileCategory(entry.extension, false);
-  switch (cat) {
-    case 'image':
-      return <Image className={`${sizeClass} shrink-0 text-purple-400`} />;
-    case 'video':
-      return <Video className={`${sizeClass} shrink-0 text-rose-400`} />;
-    case 'audio':
-      return <Music className={`${sizeClass} shrink-0 text-pink-400`} />;
-    case 'document':
-      return <FileText className={`${sizeClass} shrink-0 text-amber-400`} />;
-    case 'code':
-      return <FileCode2 className={`${sizeClass} shrink-0 text-emerald-400`} />;
-    case 'archive':
-      return <Archive className={`${sizeClass} shrink-0 text-orange-400`} />;
-    case 'executable':
-      return <Terminal className={`${sizeClass} shrink-0 text-cyan-400`} />;
-    default:
-      return <File className={`${sizeClass} shrink-0 text-[var(--text-secondary)]`} />;
-  }
+  return renderWindowsFileIcon(entry, sizeClass);
 }
 
 function getRelativeParentDir(entryPath: string, rootPath: string): string {

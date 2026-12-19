@@ -150,7 +150,7 @@ pub async fn compress_to_zip(
     sources: Vec<String>,
     dest_zip_path: String,
 ) -> Result<String, String> {
-    let op_id = format!("zip-{}", chrono::Utc::now().timestamp_millis());
+    let op_id = format!("zip-{}", crate::util::now_ms());
     tokio::task::spawn_blocking(move || {
         let out = compress_to_zip_sync(&sources, Path::new(&dest_zip_path), |item, idx, total| {
             let _ = app.emit(
@@ -188,7 +188,7 @@ pub async fn extract_zip(
     zip_path: String,
     dest_dir: String,
 ) -> Result<String, String> {
-    let op_id = format!("unzip-{}", chrono::Utc::now().timestamp_millis());
+    let op_id = format!("unzip-{}", crate::util::now_ms());
     tokio::task::spawn_blocking(move || {
         let out = extract_zip_sync(
             Path::new(&zip_path),

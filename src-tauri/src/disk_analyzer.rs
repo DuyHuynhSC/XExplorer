@@ -3,7 +3,6 @@ use std::collections::{BinaryHeap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, State};
@@ -13,17 +12,18 @@ use crate::models::{
     CategoryUsage, CleanupCategory, CleanupItem, CleanupProgress, CleanupResult,
     DiskAnalysisProgress, DiskAnalysisReport, DiskFolderNode, LargestFileItem,
 };
+use crate::util::CancelRegistry;
 
 pub struct DiskAnalyzerManager {
-    active_scans: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    active_cleanups: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    active_scans: CancelRegistry,
+    active_cleanups: CancelRegistry,
 }
 
 impl DiskAnalyzerManager {
     pub fn new() -> Self {
         Self {
-            active_scans: Mutex::new(HashMap::new()),
-            active_cleanups: Mutex::new(HashMap::new()),
+            active_scans: CancelRegistry::new(),
+            active_cleanups: CancelRegistry::new(),
         }
     }
 }
@@ -839,13 +839,7 @@ pub async fn start_disk_analysis(
     analysis_id: String,
     root_path: String,
 ) -> Result<DiskAnalysisReport, String> {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    {
-        let mut map = state.active_scans.lock().map_err(|e| e.to_string())?;
-        if let Some(prev) = map.insert(analysis_id.clone(), cancel_flag.clone()) {
-            prev.store(true, Ordering::Relaxed);
-        }
-    }
+    let cancel_flag = state.active_scans.register(&analysis_id)?;
 
     let aid = analysis_id.clone();
     let app_clone = app.clone();
@@ -880,9 +874,7 @@ pub async fn start_disk_analysis(
     .await
     .map_err(|e| e.to_string())?;
 
-    if let Ok(mut map) = state.active_scans.lock() {
-        map.remove(&analysis_id);
-    }
+    state.active_scans.remove(&analysis_id);
     res
 }
 
@@ -891,11 +883,7 @@ pub fn cancel_disk_analysis(
     state: State<'_, DiskAnalyzerManager>,
     analysis_id: String,
 ) -> Result<(), String> {
-    let mut map = state.active_scans.lock().map_err(|e| e.to_string())?;
-    if let Some(flag) = map.remove(&analysis_id) {
-        flag.store(true, Ordering::Relaxed);
-    }
-    Ok(())
+    state.active_scans.cancel(&analysis_id)
 }
 
 #[tauri::command]
@@ -903,11 +891,7 @@ pub fn cancel_cleanup(
     state: State<'_, DiskAnalyzerManager>,
     cleanup_id: String,
 ) -> Result<(), String> {
-    let mut map = state.active_cleanups.lock().map_err(|e| e.to_string())?;
-    if let Some(flag) = map.remove(&cleanup_id) {
-        flag.store(true, Ordering::Relaxed);
-    }
-    Ok(())
+    state.active_cleanups.cancel(&cleanup_id)
 }
 
 fn path_display_name(path: &Path) -> String {
@@ -1500,13 +1484,7 @@ pub async fn cleanup_disk_items(
     paths: Vec<String>,
     permanent: bool,
 ) -> Result<CleanupResult, String> {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    {
-        let mut map = state.active_cleanups.lock().map_err(|e| e.to_string())?;
-        if let Some(prev) = map.insert(cleanup_id.clone(), cancel_flag.clone()) {
-            prev.store(true, Ordering::Relaxed);
-        }
-    }
+    let cancel_flag = state.active_cleanups.register(&cleanup_id)?;
 
     let cid = cleanup_id.clone();
     let app_clone = app.clone();
@@ -1518,9 +1496,7 @@ pub async fn cleanup_disk_items(
     .await
     .map_err(|e| e.to_string());
 
-    if let Ok(mut map) = state.active_cleanups.lock() {
-        map.remove(&cleanup_id);
-    }
+    state.active_cleanups.remove(&cleanup_id);
 
     res
 }

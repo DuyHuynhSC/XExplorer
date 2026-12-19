@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   clearDiffHistory,
   normalizeDirKey,
-  removeDiffHistoryItem,
   togglePinDiffHistory,
   upsertDiffHistory,
 } from './diffHistory';
@@ -88,7 +87,7 @@ describe('diffHistory utilities', () => {
     expect(list.find((x) => x.id === 'u3')?.pinned).toBe(true);
     expect(list.find((x) => x.id === 'u3')?.name).toBe('Important');
 
-    list = removeDiffHistoryItem(list, 'u4');
+    list = list.filter((x) => x.id !== 'u4');
     expect(list).toHaveLength(2);
 
     const clearedUnpinned = clearDiffHistory(list, false);

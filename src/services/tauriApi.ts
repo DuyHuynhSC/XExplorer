@@ -80,9 +80,6 @@ export const tauriApi = {
   createFolder: (parentDir: string, name: string) =>
     invoke<string>('create_folder', { parentDir, name }),
 
-  createFile: (parentDir: string, name: string) =>
-    invoke<string>('create_file', { parentDir, name }),
-
   deleteToTrash: (paths: string[]) => invoke<void>('delete_to_trash', { paths }),
 
   deletePermanent: (paths: string[]) => invoke<void>('delete_permanent', { paths }),

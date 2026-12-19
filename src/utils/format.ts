@@ -47,6 +47,20 @@ export function getFileCategory(extension: string, isDir: boolean): FileCategory
   return 'file';
 }
 
+export function normalizeWinPathKey(path: string): string {
+  const trimmed = path.trim().replace(/\//g, '\\');
+  if (/^[a-zA-Z]:\\?$/.test(trimmed)) {
+    return `${trimmed[0].toLowerCase()}:\\`;
+  }
+  return trimmed.replace(/\\+$/, '').toLowerCase();
+}
+
+export function joinWinPath(dir: string, relPath: string): string {
+  const base = dir.replace(/[\\/]+$/, '');
+  const rel = relPath.replace(/\//g, '\\');
+  return `${base}\\${rel}`;
+}
+
 export function normalizeInputPath(path: string): string {
   const trimmed = path.trim().replace(/\u00A5/g, '\\');
   if (trimmed.startsWith('//')) {

@@ -117,14 +117,3 @@ export function upsertFilterHistory(
   const withoutExisting = list.filter((item) => normalizeFilterKey(item.criteria) !== key);
   return [entry, ...withoutExisting].slice(0, maxItems);
 }
-
-export function removeFilterHistoryItem(
-  list: FilterHistoryItem[],
-  id: string,
-): FilterHistoryItem[] {
-  return list.filter((item) => item.id !== id);
-}
-
-export function clearFilterHistory(): FilterHistoryItem[] {
-  return [];
-}

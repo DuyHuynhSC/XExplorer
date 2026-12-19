@@ -1,37 +1,10 @@
 import type { FolderDiffEntry } from '../types/explorer';
+import { globToRegex } from './filterEngine';
 
 export type DiffFileFilterScope = 'name' | 'path';
 
 export function wildcardMatch(pattern: string, text: string): boolean {
-  const p = Array.from(pattern.toLowerCase());
-  const t = Array.from(text.toLowerCase());
-  let pi = 0;
-  let ti = 0;
-  let starIdx = -1;
-  let matchIdx = 0;
-
-  while (ti < t.length) {
-    if (pi < p.length && (p[pi] === '?' || p[pi] === t[ti])) {
-      pi += 1;
-      ti += 1;
-    } else if (pi < p.length && p[pi] === '*') {
-      starIdx = pi;
-      matchIdx = ti;
-      pi += 1;
-    } else if (starIdx !== -1) {
-      pi = starIdx + 1;
-      matchIdx += 1;
-      ti = matchIdx;
-    } else {
-      return false;
-    }
-  }
-
-  while (pi < p.length && p[pi] === '*') {
-    pi += 1;
-  }
-
-  return pi === p.length;
+  return globToRegex(pattern).test(text);
 }
 
 function matchesToken(token: string, targetLower: string): boolean {

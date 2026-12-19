@@ -15,33 +15,18 @@ export function resolvePairFromChecked(
 ): { left: FolderDiffEntry; right: FolderDiffEntry } | null {
   if (checkedEntries.length !== 2) return null;
   const [a, b] = checkedEntries;
-
-  if (a.left_path && !a.right_path && b.right_path && !b.left_path) {
-    return { left: a, right: b };
-  }
-  if (b.left_path && !b.right_path && a.right_path && !a.left_path) {
-    return { left: b, right: a };
-  }
-  if (a.left_path && !a.right_path && b.right_path) {
-    return { left: a, right: b };
-  }
-  if (b.left_path && !b.right_path && a.right_path) {
-    return { left: b, right: a };
-  }
-  if (a.right_path && !a.left_path && b.left_path) {
-    return { left: b, right: a };
-  }
-  if (b.right_path && !b.left_path && a.left_path) {
-    return { left: a, right: b };
-  }
-  if (a.left_path && b.right_path) {
-    return { left: a, right: b };
-  }
-  if (b.left_path && a.right_path) {
-    return { left: b, right: a };
-  }
-
-  return null;
+  const ab = Boolean(a.left_path && b.right_path);
+  const ba = Boolean(b.left_path && a.right_path);
+  if (!ab && !ba) return null;
+  if (ab && !ba) return { left: a, right: b };
+  if (ba && !ab) return { left: b, right: a };
+  const aLeftOnly = Boolean(a.left_path && !a.right_path);
+  const bLeftOnly = Boolean(b.left_path && !b.right_path);
+  if (bLeftOnly && !aLeftOnly) return { left: b, right: a };
+  const aRightOnly = Boolean(a.right_path && !a.left_path);
+  const bRightOnly = Boolean(b.right_path && !b.left_path);
+  if (aRightOnly && !bRightOnly) return { left: b, right: a };
+  return { left: a, right: b };
 }
 
 export function createPairedDiffEntry(

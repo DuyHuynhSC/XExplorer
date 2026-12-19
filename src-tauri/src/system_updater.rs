@@ -111,7 +111,7 @@ pub fn parse_winget_upgrade_output(raw: &str) -> Vec<AppUpdateItem> {
 #[tauri::command]
 pub async fn check_app_updates() -> Result<AppUpdatesReport, String> {
     tokio::task::spawn_blocking(|| {
-        let now_ms = chrono::Utc::now().timestamp_millis();
+        let now_ms = crate::util::now_ms();
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -264,7 +264,7 @@ struct PsDriverOutput {
 #[tauri::command]
 pub async fn check_driver_updates() -> Result<DriverReport, String> {
     tokio::task::spawn_blocking(|| {
-        let now_ms = chrono::Utc::now().timestamp_millis();
+        let now_ms = crate::util::now_ms();
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

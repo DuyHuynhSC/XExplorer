@@ -1,18 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Download,
-  FileText,
-  HardDrive,
-  Home,
-  Image,
-  Monitor,
-  Music,
-  Network,
   PieChart,
   Plus,
   RefreshCw,
   Server,
-  Video,
   X,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
@@ -25,27 +16,11 @@ import {
   getWorkspaceCounts,
   isWorkspaceDirty,
 } from '../../utils/workspaceMeta';
+import { WinDriveIcon, WinQuickAccessIcon } from '../Common/WindowsIcons';
 import { WorkspaceIcon } from '../Common/WorkspaceIcon';
 
 function renderQuickIcon(icon: string) {
-  switch (icon) {
-    case 'home':
-      return <Home className="w-3.5 h-3.5 text-[var(--accent)]" />;
-    case 'monitor':
-      return <Monitor className="w-3.5 h-3.5 text-sky-400" />;
-    case 'download':
-      return <Download className="w-3.5 h-3.5 text-emerald-400" />;
-    case 'file-text':
-      return <FileText className="w-3.5 h-3.5 text-amber-400" />;
-    case 'image':
-      return <Image className="w-3.5 h-3.5 text-purple-400" />;
-    case 'video':
-      return <Video className="w-3.5 h-3.5 text-rose-400" />;
-    case 'music':
-      return <Music className="w-3.5 h-3.5 text-pink-400" />;
-    default:
-      return <Home className="w-3.5 h-3.5" />;
-  }
+  return <WinQuickAccessIcon icon={icon} className="w-4 h-4 shrink-0" />;
 }
 
 export const Sidebar: React.FC = () => {
@@ -192,11 +167,11 @@ export const Sidebar: React.FC = () => {
               >
                 <div className="flex items-center justify-between gap-1 text-xs font-medium">
                   <div className="flex items-center gap-2 min-w-0">
-                    {isNetwork ? (
-                      <Network className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                    ) : (
-                      <HardDrive className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
-                    )}
+                    <WinDriveIcon
+                      mountPoint={drive.mount_point}
+                      kind={drive.kind}
+                      className="w-4 h-4 shrink-0"
+                    />
                     <span className="truncate">{drive.name}</span>
                   </div>
                   <span

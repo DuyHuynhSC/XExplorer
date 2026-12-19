@@ -148,8 +148,6 @@ pub fn parse_hotkey_spec(spec: &str) -> Result<(u32, u32), String> {
 
 #[cfg(windows)]
 mod win_reg {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{
@@ -158,9 +156,7 @@ mod win_reg {
         KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
     };
 
-    fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(Some(0)).collect()
-    }
+    use crate::util::to_wide;
 
     pub fn hkcu_value_exists(subkey: &str, value_name: &str) -> bool {
         let sub_w = to_wide(subkey);

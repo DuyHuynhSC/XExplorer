@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ExternalLink,
   File as FileIcon,
-  Folder,
   Info,
   Loader2,
   Send,
@@ -19,6 +18,7 @@ import { highlightCode, resolveHighlightLanguage } from '../../utils/codeHighlig
 import { formatBytes, getBaseName, getFileCategory, getParentPath } from '../../utils/format';
 import { findPane, genId } from '../../utils/layoutTree';
 import { parseDelimitedText } from '../../utils/tableParser';
+import { renderWindowsFileIcon, WinFolderIcon } from '../Common/WindowsIcons';
 import { DataTablePreview } from './DataTablePreview';
 import { JsonTreePreview } from './JsonTreePreview';
 import { MarkdownPreview } from './MarkdownPreview';
@@ -386,7 +386,7 @@ export const PreviewPanel: React.FC = () => {
           ) : folderStats ? (
             <div className="space-y-3 text-xs">
               <div className="flex flex-col items-center py-6 bg-[var(--bg-app)] rounded-lg border border-[var(--border-subtle)]">
-                <Folder className="w-12 h-12 text-sky-400 fill-sky-400/20 mb-2" />
+                <WinFolderIcon className="w-12 h-12 mb-2" />
                 <div className="font-semibold text-sm">{getBaseName(targetPath)}</div>
                 <div className="text-[0.6875rem] text-[var(--text-secondary)] mt-1 font-mono-tabular">
                   {folderStats.folders} thư mục con • {folderStats.files} tệp tin
@@ -645,7 +645,24 @@ export const PreviewPanel: React.FC = () => {
           ) : (
             <div className="space-y-3 text-xs">
               <div className="flex flex-col items-center py-6 bg-[var(--bg-app)] rounded-lg border border-[var(--border-subtle)]">
-                <FileIcon className="w-10 h-10 text-[var(--text-secondary)] mb-2" />
+                <div className="mb-2">
+                  {renderWindowsFileIcon(
+                    {
+                      name: getBaseName(targetPath),
+                      path: targetPath,
+                      extension: ext,
+                      is_dir: false,
+                      is_symlink: false,
+                      size: preview?.total_bytes ?? 0,
+                      modified_ms: 0,
+                      created_ms: 0,
+                      is_hidden: false,
+                      is_system: false,
+                      is_readonly: false,
+                    },
+                    'w-12 h-12',
+                  )}
+                </div>
                 <div className="font-medium text-center px-2 break-all">
                   {getBaseName(targetPath)}
                 </div>

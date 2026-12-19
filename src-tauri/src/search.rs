@@ -1,24 +1,22 @@
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering;
 
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use regex::RegexBuilder;
 use tauri::{AppHandle, Emitter, State};
 use walkdir::WalkDir;
 
 use crate::fs_ops::build_file_entry;
 use crate::models::{DeepSearchCriteria, FileEntry, SearchBatchPayload};
+use crate::util::CancelRegistry;
 
 pub struct SearchManager {
-    active_searches: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    active_searches: CancelRegistry,
 }
 
 impl SearchManager {
     pub fn new() -> Self {
         Self {
-            active_searches: Mutex::new(HashMap::new()),
+            active_searches: CancelRegistry::new(),
         }
     }
 }
@@ -41,27 +39,33 @@ fn classify_extension(ext: &str) -> &'static str {
     }
 }
 
-fn build_glob_set(pattern: &str) -> Result<GlobSet, String> {
-    let mut builder = GlobSetBuilder::new();
+fn build_glob_regex(pattern: &str) -> Result<Option<regex::Regex>, String> {
+    let mut alts = Vec::new();
     for part in pattern.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
         let normalized = if !part.contains('*') && !part.contains('?') {
             format!("*{}*", part)
         } else {
             part.to_string()
         };
-        let glob = GlobBuilder::new(&normalized)
-            .case_insensitive(true)
-            .build()
-            .map_err(|e| format!("Glob không hợp lệ '{}': {}", part, e))?;
-        builder.add(glob);
+        let escaped = regex::escape(&normalized)
+            .replace("\\*", ".*")
+            .replace("\\?", ".");
+        alts.push(escaped);
     }
-    builder.build().map_err(|e| e.to_string())
+    if alts.is_empty() {
+        return Ok(None);
+    }
+    RegexBuilder::new(&format!("^(?:{})$", alts.join("|")))
+        .case_insensitive(true)
+        .build()
+        .map(Some)
+        .map_err(|e| format!("Glob không hợp lệ '{}': {}", pattern, e))
 }
 
 pub fn matches_criteria(
     entry: &FileEntry,
     criteria: &DeepSearchCriteria,
-    glob_set: Option<&GlobSet>,
+    glob_regex: Option<&regex::Regex>,
     regex: Option<&regex::Regex>,
 ) -> bool {
     if !criteria.include_hidden && entry.is_hidden {
@@ -133,8 +137,8 @@ pub fn matches_criteria(
     if !q.is_empty() {
         match criteria.mode.as_str() {
             "glob" => {
-                if let Some(gs) = glob_set {
-                    if !gs.is_match(&entry.name) {
+                if let Some(re) = glob_regex {
+                    if !re.is_match(&entry.name) {
                         return false;
                     }
                 }
@@ -172,17 +176,10 @@ pub async fn start_deep_search(
     root_path: String,
     criteria: DeepSearchCriteria,
 ) -> Result<(), String> {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    {
-        let mut map = state.active_searches.lock().map_err(|e| e.to_string())?;
-        // Cancel any previous search with same id
-        if let Some(prev) = map.insert(search_id.clone(), cancel_flag.clone()) {
-            prev.store(true, Ordering::Relaxed);
-        }
-    }
+    let cancel_flag = state.active_searches.register(&search_id)?;
 
-    let glob_set = if criteria.mode == "glob" && !criteria.query.trim().is_empty() {
-        Some(build_glob_set(&criteria.query)?)
+    let glob_regex = if criteria.mode == "glob" && !criteria.query.trim().is_empty() {
+        build_glob_regex(&criteria.query)?
     } else {
         None
     };
@@ -228,7 +225,7 @@ pub async fn start_deep_search(
             scanned += 1;
 
             if let Some(entry) = build_file_entry(dent.path()) {
-                if matches_criteria(&entry, &criteria, glob_set.as_ref(), regex.as_ref()) {
+                if matches_criteria(&entry, &criteria, glob_regex.as_ref(), regex.as_ref()) {
                     batch.push(entry);
                     if batch.len() >= 80 {
                         let _ = app.emit(
@@ -263,11 +260,7 @@ pub async fn start_deep_search(
 
 #[tauri::command]
 pub fn cancel_deep_search(state: State<'_, SearchManager>, search_id: String) -> Result<(), String> {
-    let mut map = state.active_searches.lock().map_err(|e| e.to_string())?;
-    if let Some(flag) = map.remove(&search_id) {
-        flag.store(true, Ordering::Relaxed);
-    }
-    Ok(())
+    state.active_searches.cancel(&search_id)
 }
 
 #[cfg(test)]
@@ -314,14 +307,14 @@ mod tests {
         c.query = "*.rs".into();
         c.min_size = Some(1024);
 
-        let gs = build_glob_set(&c.query).unwrap();
+        let gs = build_glob_regex(&c.query).unwrap();
         let e1 = sample_entry("main.rs", "rs", 2048, false);
         let e2 = sample_entry("lib.rs", "rs", 500, false);
         let e3 = sample_entry("app.ts", "ts", 2048, false);
 
-        assert!(matches_criteria(&e1, &c, Some(&gs), None));
-        assert!(!matches_criteria(&e2, &c, Some(&gs), None));
-        assert!(!matches_criteria(&e3, &c, Some(&gs), None));
+        assert!(matches_criteria(&e1, &c, gs.as_ref(), None));
+        assert!(!matches_criteria(&e2, &c, gs.as_ref(), None));
+        assert!(!matches_criteria(&e3, &c, gs.as_ref(), None));
     }
 
     #[test]

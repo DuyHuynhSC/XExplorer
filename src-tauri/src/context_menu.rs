@@ -3,8 +3,6 @@ use crate::models::{CompareMenuOptions, ContextMenuResult};
 #[cfg(windows)]
 mod win_menu {
     use super::{CompareMenuOptions, ContextMenuResult};
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -44,9 +42,7 @@ mod win_menu {
         cm3: Option<IContextMenu3>,
     }
 
-    fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
-    }
+    use crate::util::to_wide;
 
     unsafe extern "system" fn menu_wnd_proc(
         hwnd: HWND,
@@ -278,7 +274,7 @@ mod win_menu {
                         .GetUIObjectOf(HWND::default(), &pidl_slice, None)
                         .map_err(|e| format!("GetUIObjectOf lỗi: {}", e))?
                 } else {
-                    let parent_w = to_wide(&parent_path.to_string_lossy());
+                    let parent_w = to_wide(&parent_path);
                     let mut parent_pidl: *mut ITEMIDLIST = std::ptr::null_mut();
                     SHParseDisplayName(PCWSTR(parent_w.as_ptr()), None, &mut parent_pidl, 0, None)
                         .map_err(|e| format!("SHParseDisplayName parent lỗi: {}", e))?;

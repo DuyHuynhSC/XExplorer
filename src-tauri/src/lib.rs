@@ -11,6 +11,7 @@ mod persistence;
 mod search;
 mod shell;
 mod system_updater;
+mod util;
 mod watcher;
 mod win_integration;
 
@@ -52,7 +53,6 @@ pub fn run() {
                 let _ = app.emit("cli-open-path", dir);
             }
         }))
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(WatcherManager::new())
         .manage(SearchManager::new())
@@ -151,7 +151,6 @@ pub fn run() {
             archive_ops::compress_to_zip,
             archive_ops::extract_zip,
             fs_ops::create_folder,
-            fs_ops::create_file,
             fs_ops::delete_to_trash,
             fs_ops::delete_permanent,
             fs_ops::read_file_preview,

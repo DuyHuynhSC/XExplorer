@@ -1,5 +1,5 @@
 import type { LayoutNode } from '../types/explorer';
-import { getBaseName } from './format';
+import { getBaseName, normalizeWinPathKey } from './format';
 import { getAllPanes } from './layoutTree';
 
 export interface FolderCompareMenuPlan {
@@ -25,14 +25,6 @@ export interface ResolveFolderCompareMenuParams {
   pendingLeftDir: string | null;
 }
 
-function normalizeWinPath(p: string): string {
-  const trimmed = p.trim().replace(/\//g, '\\');
-  if (/^[a-zA-Z]:\\?$/.test(trimmed)) {
-    return `${trimmed.slice(0, 2).toLowerCase()}\\`;
-  }
-  return trimmed.replace(/\\+$/, '').toLowerCase();
-}
-
 export function resolveFolderCompareMenu(
   params: ResolveFolderCompareMenuParams,
 ): FolderCompareMenuPlan {
@@ -51,7 +43,7 @@ export function resolveFolderCompareMenu(
   }
 
   if (targetPaths.length === 2) {
-    if (normalizeWinPath(targetPaths[0]) === normalizeWinPath(targetPaths[1])) {
+    if (normalizeWinPathKey(targetPaths[0]) === normalizeWinPathKey(targetPaths[1])) {
       return { compareAction: null, selectLeftAction: null };
     }
     return {
@@ -66,14 +58,14 @@ export function resolveFolderCompareMenu(
   }
 
   const currentDir = targetPaths[0];
-  const currentNorm = normalizeWinPath(currentDir);
+  const currentNorm = normalizeWinPathKey(currentDir);
   const selectLeftAction = {
     label: 'Chọn làm Thư mục Trái để so sánh...',
     path: currentDir,
   };
 
   // Priority 1: Explicit 2-step pendingLeftDir
-  if (pendingLeftDir && normalizeWinPath(pendingLeftDir) !== currentNorm) {
+  if (pendingLeftDir && normalizeWinPathKey(pendingLeftDir) !== currentNorm) {
     return {
       compareAction: {
         label: `So sánh với "${getBaseName(pendingLeftDir)}"`,
@@ -93,7 +85,7 @@ export function resolveFolderCompareMenu(
     if (i === currentPaneIdx) continue;
     const otherPane = panes[i];
     const otherDir = tabSelectedDir[otherPane.activeTabId];
-    if (otherDir && normalizeWinPath(otherDir) !== currentNorm) {
+    if (otherDir && normalizeWinPathKey(otherDir) !== currentNorm) {
       const otherIsLeft = currentPaneIdx === -1 ? true : i < currentPaneIdx;
       return {
         compareAction: {
@@ -113,7 +105,7 @@ export function resolveFolderCompareMenu(
     for (const t of currentPane.tabs) {
       if (t.id === currentTabId) continue;
       const otherDir = tabSelectedDir[t.id];
-      if (otherDir && normalizeWinPath(otherDir) !== currentNorm) {
+      if (otherDir && normalizeWinPathKey(otherDir) !== currentNorm) {
         return {
           compareAction: {
             label: `So sánh với "${getBaseName(otherDir)}"`,
@@ -133,7 +125,7 @@ export function resolveFolderCompareMenu(
     for (const t of otherPane.tabs) {
       if (t.id === otherPane.activeTabId) continue;
       const otherDir = tabSelectedDir[t.id];
-      if (otherDir && normalizeWinPath(otherDir) !== currentNorm) {
+      if (otherDir && normalizeWinPathKey(otherDir) !== currentNorm) {
         const otherIsLeft = currentPaneIdx === -1 ? true : i < currentPaneIdx;
         return {
           compareAction: {

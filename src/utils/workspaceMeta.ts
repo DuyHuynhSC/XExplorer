@@ -27,7 +27,7 @@ export const DEFAULT_WORKSPACE_COLOR = WORKSPACE_COLORS[0];
 export const DEFAULT_WORKSPACE_ICON: WorkspaceIconId = 'bookmark';
 
 export function cloneLayoutTree(tree: LayoutNode): LayoutNode {
-  return JSON.parse(JSON.stringify(tree)) as LayoutNode;
+  return structuredClone(tree);
 }
 
 export function normalizeWorkspace(ws: WorkspaceConfig): WorkspaceConfig {

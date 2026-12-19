@@ -266,7 +266,7 @@ export function parseSmartQuery(raw: string, now = Date.now()): ParsedSmartQuery
   return result;
 }
 
-function globToRegex(glob: string): RegExp {
+export function globToRegex(glob: string): RegExp {
   const escaped = glob
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')

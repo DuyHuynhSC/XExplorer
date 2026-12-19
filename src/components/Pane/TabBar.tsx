@@ -1,7 +1,4 @@
 import React, { useState } from 'react';
-import { useDroppable } from '@dnd-kit/core';
-import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
 import {
   Columns2,
   Folder,
@@ -15,13 +12,18 @@ import { useExplorerStore } from '../../store/useExplorerStore';
 import type { PaneNode, TabState } from '../../types/explorer';
 import { getAllPanes } from '../../utils/layoutTree';
 
+const TAB_DND_MIME = 'application/x-xexplorer-tab';
+let draggedTab: { paneId: string; tabId: string } | null = null;
+
 interface SortableTabProps {
   paneId: string;
   tab: TabState;
+  tabIndex: number;
   isActive: boolean;
   isPaneFocused: boolean;
   canClose: boolean;
   isEditing: boolean;
+  isDragging: boolean;
   editingTitle: string;
   onChangeEditingTitle: (val: string) => void;
   onCommitRename: () => void;
@@ -29,15 +31,20 @@ interface SortableTabProps {
   onSelect: () => void;
   onClose: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
+  onDragStartTab: () => void;
+  onDragEndTab: () => void;
+  onDropOnTab: (srcPaneId: string, srcTabId: string, targetIndex: number) => void;
 }
 
 const SortableTab: React.FC<SortableTabProps> = ({
   paneId,
   tab,
+  tabIndex,
   isActive,
   isPaneFocused,
   canClose,
   isEditing,
+  isDragging,
   editingTitle,
   onChangeEditingTitle,
   onCommitRename,
@@ -45,26 +52,51 @@ const SortableTab: React.FC<SortableTabProps> = ({
   onSelect,
   onClose,
   onContextMenu,
+  onDragStartTab,
+  onDragEndTab,
+  onDropOnTab,
 }) => {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: tab.id,
-    data: { type: 'tab', paneId, tabId: tab.id },
-  });
-
-  const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.5 : 1,
-  };
-
   const displayTitle = tab.customTitle || tab.title || tab.path;
 
   return (
     <div
-      ref={setNodeRef}
-      style={style}
-      {...attributes}
-      {...(isEditing ? {} : listeners)}
+      draggable={!isEditing}
+      style={{ opacity: isDragging ? 0.5 : 1 }}
+      onDragStart={(e) => {
+        if (isEditing) return;
+        draggedTab = { paneId, tabId: tab.id };
+        e.dataTransfer.setData(TAB_DND_MIME, JSON.stringify(draggedTab));
+        e.dataTransfer.effectAllowed = 'move';
+        onDragStartTab();
+      }}
+      onDragEnd={() => {
+        draggedTab = null;
+        onDragEndTab();
+      }}
+      onDragOver={(e) => {
+        if (!draggedTab) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+      }}
+      onDrop={(e) => {
+        const raw = e.dataTransfer.getData(TAB_DND_MIME);
+        let src = draggedTab;
+        if (!src && raw) {
+          try {
+            src = JSON.parse(raw) as { paneId: string; tabId: string };
+          } catch {
+            src = null;
+          }
+        }
+        if (!src) return;
+        e.preventDefault();
+        e.stopPropagation();
+        draggedTab = null;
+        onDragEndTab();
+        if (src.tabId !== tab.id) {
+          onDropOnTab(src.paneId, src.tabId, tabIndex);
+        }
+      }}
       onClick={onSelect}
       onMouseDown={(e) => {
         if (e.button === 1 && canClose && !tab.pinned) {
@@ -139,15 +171,13 @@ export const TabBar: React.FC<TabBarProps> = ({ pane }) => {
     togglePinTab,
     toggleLockTab,
     renameTab,
+    moveTab,
     splitActiveOrTargetPane,
     closeTargetPane,
   } = useExplorerStore();
 
-  const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: `pane-drop-${pane.id}`,
-    data: { type: 'pane', paneId: pane.id },
-  });
-
+  const [isOver, setIsOver] = useState(false);
+  const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [menuState, setMenuState] = useState<{
     x: number;
     y: number;
@@ -161,7 +191,34 @@ export const TabBar: React.FC<TabBarProps> = ({ pane }) => {
 
   return (
     <div
-      ref={setDropRef}
+      onDragOver={(e) => {
+        if (!draggedTab) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (!isOver) setIsOver(true);
+      }}
+      onDragLeave={() => {
+        if (isOver) setIsOver(false);
+      }}
+      onDrop={(e) => {
+        setIsOver(false);
+        const raw = e.dataTransfer.getData(TAB_DND_MIME);
+        let src = draggedTab;
+        if (!src && raw) {
+          try {
+            src = JSON.parse(raw) as { paneId: string; tabId: string };
+          } catch {
+            src = null;
+          }
+        }
+        if (!src) return;
+        e.preventDefault();
+        draggedTab = null;
+        setDraggingTabId(null);
+        if (src.paneId !== pane.id) {
+          moveTab(src.paneId, pane.id, src.tabId);
+        }
+      }}
       className={`h-8 shrink-0 flex items-end justify-between px-1.5 pt-1 border-b select-none ${
         isOver ? 'ring-1 ring-[var(--accent)]' : ''
       }`}
@@ -171,36 +228,39 @@ export const TabBar: React.FC<TabBarProps> = ({ pane }) => {
       }}
     >
       <div className="flex items-end gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar">
-        <SortableContext
-          items={pane.tabs.map((t) => t.id)}
-          strategy={horizontalListSortingStrategy}
-        >
-          {pane.tabs.map((tab) => (
-            <SortableTab
-              key={tab.id}
-              paneId={pane.id}
-              tab={tab}
-              isActive={tab.id === pane.activeTabId}
-              isPaneFocused={isPaneFocused}
-              canClose={pane.tabs.length > 1}
-              isEditing={editingTabId === tab.id}
-              editingTitle={editingTitle}
-              onChangeEditingTitle={setEditingTitle}
-              onCommitRename={() => {
-                renameTab(pane.id, tab.id, editingTitle);
-                setEditingTabId(null);
-              }}
-              onCancelRename={() => setEditingTabId(null)}
-              onSelect={() => selectTab(pane.id, tab.id)}
-              onClose={() => closeTab(pane.id, tab.id)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setMenuState({ x: e.clientX, y: e.clientY, tab });
-              }}
-            />
-          ))}
-        </SortableContext>
+        {pane.tabs.map((tab, tabIndex) => (
+          <SortableTab
+            key={tab.id}
+            paneId={pane.id}
+            tab={tab}
+            tabIndex={tabIndex}
+            isActive={tab.id === pane.activeTabId}
+            isPaneFocused={isPaneFocused}
+            canClose={pane.tabs.length > 1}
+            isEditing={editingTabId === tab.id}
+            isDragging={draggingTabId === tab.id}
+            editingTitle={editingTitle}
+            onChangeEditingTitle={setEditingTitle}
+            onCommitRename={() => {
+              renameTab(pane.id, tab.id, editingTitle);
+              setEditingTabId(null);
+            }}
+            onCancelRename={() => setEditingTabId(null)}
+            onSelect={() => selectTab(pane.id, tab.id)}
+            onClose={() => closeTab(pane.id, tab.id)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMenuState({ x: e.clientX, y: e.clientY, tab });
+            }}
+            onDragStartTab={() => setDraggingTabId(tab.id)}
+            onDragEndTab={() => setDraggingTabId(null)}
+            onDropOnTab={(srcPaneId, srcTabId, targetIndex) => {
+              setIsOver(false);
+              moveTab(srcPaneId, pane.id, srcTabId, targetIndex);
+            }}
+          />
+        ))}
 
         <button
           type="button"

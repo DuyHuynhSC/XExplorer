@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FilterCriteria } from '../types/explorer';
 import { DEFAULT_TAGS } from './fileTags';
 import {
-  clearFilterHistory,
   formatFilterSummary,
-  removeFilterHistoryItem,
   upsertFilterHistory,
 } from './filterHistory';
 import { DEFAULT_FILTER } from './layoutTree';
@@ -39,18 +37,6 @@ describe('filterHistory', () => {
 
     expect(list.length).toBe(3);
     expect(list.map((i) => i.criteria.query)).toEqual(['q3', 'q2', 'q1']);
-  });
-
-  it('xóa từng mục và xóa toàn bộ lịch sử', () => {
-    let list = upsertFilterHistory([], { ...DEFAULT_FILTER, query: 'a' }, { now: 100 });
-    list = upsertFilterHistory(list, { ...DEFAULT_FILTER, query: 'b' }, { now: 200 });
-    const idToRemove = list[0].id;
-
-    list = removeFilterHistoryItem(list, idToRemove);
-    expect(list.length).toBe(1);
-    expect(list[0].criteria.query).toBe('a');
-
-    expect(clearFilterHistory()).toEqual([]);
   });
 
   it('formatFilterSummary hiển thị đầy đủ các tiêu chí đang bật', () => {

@@ -1,7 +1,5 @@
 #[cfg(windows)]
 mod win_drag {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -46,9 +44,7 @@ mod win_drag {
         }
     }
 
-    fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
-    }
+    use crate::util::to_wide;
 
     unsafe fn il_find_last_id(mut pidl: *const ITEMIDLIST) -> *const ITEMIDLIST {
         if pidl.is_null() {
@@ -86,7 +82,7 @@ mod win_drag {
 
         if same_parent {
             let parent_path = first_parent.unwrap();
-            let parent_w = to_wide(&parent_path.to_string_lossy());
+            let parent_w = to_wide(&parent_path);
             let mut parent_pidl: *mut ITEMIDLIST = std::ptr::null_mut();
             if SHParseDisplayName(PCWSTR(parent_w.as_ptr()), None, &mut parent_pidl, 0, None)
                 .is_ok()

@@ -11,7 +11,6 @@ import {
   ChevronsUpDown,
   Download,
   FileDiff,
-  Folder,
   FolderGit2,
   FolderOpen,
   FolderTree,
@@ -50,6 +49,7 @@ import {
   flattenDiffTree,
   type DiffTreeFolderNode,
 } from '../../utils/diffTree';
+import { joinWinPath } from '../../utils/format';
 import {
   createPairedDiffEntry,
   isCustomPairTabKey,
@@ -68,6 +68,7 @@ import {
   type SmartSyncMode,
 } from '../../utils/diffSyncPlan';
 import { renderFileIcon } from '../Pane/FileList';
+import { WinFolderIcon, type WinFolderVariant } from '../Common/WindowsIcons';
 import { FileDiffViewer } from './FileDiffViewer';
 import { FolderDiffAiDrawer, type AiFileTarget } from './FolderDiffAiDrawer';
 import { SyncPreviewModal } from './SyncPreviewModal';
@@ -87,22 +88,15 @@ const IGNORE_PRESETS: Array<{ label: string; patterns: string[] }> = [
   },
 ];
 
-function joinPathWin(dir: string, relPath: string): string {
-  const base = dir.replace(/[\\/]+$/, '');
-  const rel = relPath.replace(/\//g, '\\');
-  return `${base}\\${rel}`;
-}
-
-function folderIconColor(folder: DiffTreeFolderNode, side: 'left' | 'right'): string {
+function folderIconVariant(
+  folder: DiffTreeFolderNode,
+  side: 'left' | 'right',
+): WinFolderVariant {
   const onlyThisSide =
     (side === 'left' && !folder.hasRight) || (side === 'right' && !folder.hasLeft);
-  if (onlyThisSide) {
-    return 'text-violet-400 fill-violet-400/25';
-  }
-  if (folder.status === 'modified') {
-    return 'text-amber-400 fill-amber-400/20';
-  }
-  return 'text-[var(--text-secondary)] fill-[var(--text-muted)]/15';
+  if (onlyThisSide) return 'violet';
+  if (folder.status === 'modified') return 'amber';
+  return 'default';
 }
 
 function centerDiffSymbol(status: FolderDiffStatus) {
@@ -830,13 +824,13 @@ export const FolderDiffModal: React.FC = () => {
         items.push({
           rel_path: e.rel_path,
           src_path: e.left_path,
-          dst_path: e.right_path ?? joinPathWin(report.right_dir, e.rel_path),
+          dst_path: e.right_path ?? joinWinPath(report.right_dir, e.rel_path),
         });
       } else if (direction === 'right_to_left' && e.right_path) {
         items.push({
           rel_path: e.rel_path,
           src_path: e.right_path,
-          dst_path: e.left_path ?? joinPathWin(report.left_dir, e.rel_path),
+          dst_path: e.left_path ?? joinWinPath(report.left_dir, e.rel_path),
         });
       }
     }
@@ -862,8 +856,8 @@ export const FolderDiffModal: React.FC = () => {
           if (!prev) return prev;
           const nextEntries: FolderDiffEntry[] = prev.entries.map((ent) => {
             if (!syncedSet.has(ent.rel_path)) return ent;
-            const leftPath = ent.left_path ?? joinPathWin(prev.left_dir, ent.rel_path);
-            const rightPath = ent.right_path ?? joinPathWin(prev.right_dir, ent.rel_path);
+            const leftPath = ent.left_path ?? joinWinPath(prev.left_dir, ent.rel_path);
+            const rightPath = ent.right_path ?? joinWinPath(prev.right_dir, ent.rel_path);
             const srcSize =
               direction === 'left_to_right' ? ent.left_size : ent.right_size;
             const srcMod =
@@ -948,8 +942,8 @@ export const FolderDiffModal: React.FC = () => {
             if (op?.action === 'delete_recycle') {
               continue;
             }
-            const leftPath = ent.left_path ?? joinPathWin(prev.left_dir, ent.rel_path);
-            const rightPath = ent.right_path ?? joinPathWin(prev.right_dir, ent.rel_path);
+            const leftPath = ent.left_path ?? joinWinPath(prev.left_dir, ent.rel_path);
+            const rightPath = ent.right_path ?? joinWinPath(prev.right_dir, ent.rel_path);
             const isL2R = op?.direction === 'left_to_right';
             const srcSize = isL2R ? ent.left_size : ent.right_size;
             const srcMod = isL2R ? ent.left_modified_ms : ent.right_modified_ms;
@@ -2097,15 +2091,10 @@ export const FolderDiffModal: React.FC = () => {
                                       <ChevronRight className="w-3.5 h-3.5" />
                                     )}
                                   </button>
-                                  {isExpanded ? (
-                                    <FolderOpen
-                                      className={`w-4 h-4 shrink-0 ${folderIconColor(folder, 'left')}`}
-                                    />
-                                  ) : (
-                                    <Folder
-                                      className={`w-4 h-4 shrink-0 ${folderIconColor(folder, 'left')}`}
-                                    />
-                                  )}
+                                  <WinFolderIcon
+                                    className="w-4 h-4 shrink-0"
+                                    variant={folderIconVariant(folder, 'left')}
+                                  />
                                   <span
                                     className={`truncate font-medium ${
                                       !folder.hasRight
@@ -2167,15 +2156,10 @@ export const FolderDiffModal: React.FC = () => {
                                       <ChevronRight className="w-3.5 h-3.5" />
                                     )}
                                   </button>
-                                  {isExpanded ? (
-                                    <FolderOpen
-                                      className={`w-4 h-4 shrink-0 ${folderIconColor(folder, 'right')}`}
-                                    />
-                                  ) : (
-                                    <Folder
-                                      className={`w-4 h-4 shrink-0 ${folderIconColor(folder, 'right')}`}
-                                    />
-                                  )}
+                                  <WinFolderIcon
+                                    className="w-4 h-4 shrink-0"
+                                    variant={folderIconVariant(folder, 'right')}
+                                  />
                                   <span
                                     className={`truncate font-medium ${
                                       !folder.hasLeft

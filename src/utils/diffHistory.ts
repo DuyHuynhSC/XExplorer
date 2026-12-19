@@ -1,8 +1,7 @@
 import type { FolderDiffHistoryItem } from '../types/explorer';
+import { normalizeWinPathKey } from './format';
 
-export function normalizeDirKey(path: string): string {
-  return path.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
-}
+export const normalizeDirKey = normalizeWinPathKey;
 
 export function sortDiffHistory(
   list: FolderDiffHistoryItem[],
@@ -70,13 +69,6 @@ export function togglePinDiffHistory(
     };
   });
   return sortDiffHistory(updated);
-}
-
-export function removeDiffHistoryItem(
-  list: FolderDiffHistoryItem[],
-  id: string,
-): FolderDiffHistoryItem[] {
-  return list.filter((x) => x.id !== id);
 }
 
 export function clearDiffHistory(

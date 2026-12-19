@@ -25,6 +25,7 @@ import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { DiffLine, FileDiffResult, FolderDiffEntry } from '../../types/explorer';
 import { highlightSingleLine, resolveHighlightLanguage } from '../../utils/codeHighlight';
+import { joinWinPath } from '../../utils/format';
 import { computeOverviewMarkers } from '../../utils/diffOverview';
 import {
   applyHunkMerge,
@@ -56,12 +57,6 @@ interface FileDiffViewerProps {
   onBackToTree?: () => void;
   onFileSaved?: (relPath: string) => void;
   onDirtyChange?: (relPath: string, dirty: boolean) => void;
-}
-
-function joinWinPath(dir: string, relPath: string): string {
-  const base = dir.replace(/[\\/]+$/, '');
-  const rel = relPath.replace(/\//g, '\\');
-  return `${base}\\${rel}`;
 }
 
 function renderInlineTokens(tokens: InlineToken[], highlightClass: string) {

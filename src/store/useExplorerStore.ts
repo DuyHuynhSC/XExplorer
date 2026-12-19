@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { immer } from 'zustand/middleware/immer';
 import { tauriApi, isTauri } from '../services/tauriApi';
 import type {
   AiConfig,
@@ -24,7 +23,6 @@ import type {
 } from '../types/explorer';
 import {
   clearDiffHistory,
-  removeDiffHistoryItem,
   sortDiffHistory,
   togglePinDiffHistory,
   upsertDiffHistory,
@@ -36,12 +34,13 @@ import {
   removeTagDefinitionFromMap,
   toggleTagOnPaths,
 } from '../utils/fileTags';
+import { upsertFilterHistory } from '../utils/filterHistory';
 import {
-  clearFilterHistory as clearFilterHistoryList,
-  removeFilterHistoryItem,
-  upsertFilterHistory,
-} from '../utils/filterHistory';
-import { getBaseName, getParentPath, normalizeInputPath } from '../utils/format';
+  getBaseName,
+  getParentPath,
+  normalizeInputPath,
+  normalizeWinPathKey,
+} from '../utils/format';
 import {
   closePane,
   createDefaultTab,
@@ -232,7 +231,6 @@ interface ExplorerStore {
   setPreviewWidth: (width: number) => void;
   setSidebarVisible: (visible: boolean) => void;
   toggleTheme: () => void;
-  setFontScale: (scale: number) => void;
   adjustFontScale: (delta: number) => void;
   resetFontScale: () => void;
   setColumnWidth: (col: keyof ColumnWidths, width: number) => void;
@@ -356,8 +354,15 @@ function syncWatchersFromTree(tree: LayoutNode) {
   tauriApi.syncWatchedPaths(Array.from(paths)).catch(() => {});
 }
 
-export const useExplorerStore = create<ExplorerStore>()(
-  immer((set, get) => ({
+export const useExplorerStore = create<ExplorerStore>()((set, get) => {
+  const applyFontScale = (scale: number) => {
+    const clamped = Math.min(1.6, Math.max(0.75, Math.round(scale * 100) / 100));
+    set({ fontScale: clamped });
+    document.documentElement.style.fontSize = `${16 * clamped}px`;
+    scheduleSaveSession(get());
+  };
+
+  return {
     initialized: false,
     layoutTree: initialLayout.tree,
     activePaneId: initialLayout.activePaneId,
@@ -436,34 +441,35 @@ export const useExplorerStore = create<ExplorerStore>()(
           ]);
 
           set((s) => {
+            const patch: Partial<ExplorerStore> = {};
             let restoredActiveWsId: string | null = null;
             if (sessionRaw) {
               try {
                 const parsed = JSON.parse(sessionRaw) as PersistedSession;
                 if (parsed.layoutTree) {
-                  s.layoutTree = parsed.layoutTree;
+                  patch.layoutTree = parsed.layoutTree;
                   const panes = getAllPanes(parsed.layoutTree);
-                  s.activePaneId =
+                  patch.activePaneId =
                     panes.find((p) => p.id === parsed.activePaneId)?.id || panes[0]?.id || s.activePaneId;
                 }
                 if (typeof parsed.activeWorkspaceId === 'string') {
                   restoredActiveWsId = parsed.activeWorkspaceId;
                 }
-                if (typeof parsed.previewVisible === 'boolean') s.previewVisible = parsed.previewVisible;
-                if (typeof parsed.previewWidth === 'number') s.previewWidth = parsed.previewWidth;
-                if (typeof parsed.sidebarVisible === 'boolean') s.sidebarVisible = parsed.sidebarVisible;
-                if (parsed.theme === 'dark' || parsed.theme === 'light') s.theme = parsed.theme;
+                if (typeof parsed.previewVisible === 'boolean') patch.previewVisible = parsed.previewVisible;
+                if (typeof parsed.previewWidth === 'number') patch.previewWidth = parsed.previewWidth;
+                if (typeof parsed.sidebarVisible === 'boolean') patch.sidebarVisible = parsed.sidebarVisible;
+                if (parsed.theme === 'dark' || parsed.theme === 'light') patch.theme = parsed.theme;
                 if (typeof parsed.fontScale === 'number') {
-                  s.fontScale = Math.min(1.6, Math.max(0.75, Math.round(parsed.fontScale * 100) / 100));
+                  patch.fontScale = Math.min(1.6, Math.max(0.75, Math.round(parsed.fontScale * 100) / 100));
                 }
                 if (parsed.columnWidths) {
-                  s.columnWidths = { ...DEFAULT_COLUMN_WIDTHS, ...parsed.columnWidths };
+                  patch.columnWidths = { ...DEFAULT_COLUMN_WIDTHS, ...parsed.columnWidths };
                 }
                 if (typeof parsed.showHiddenFiles === 'boolean') {
-                  s.showHiddenFiles = parsed.showHiddenFiles;
+                  patch.showHiddenFiles = parsed.showHiddenFiles;
                 }
                 if (typeof parsed.showGridLines === 'boolean') {
-                  s.showGridLines = parsed.showGridLines;
+                  patch.showGridLines = parsed.showGridLines;
                 }
               } catch {
                 // Ignore corrupted session
@@ -473,20 +479,21 @@ export const useExplorerStore = create<ExplorerStore>()(
               try {
                 const rawList = JSON.parse(wsRaw) as WorkspaceConfig[];
                 if (Array.isArray(rawList)) {
-                  s.workspaces = rawList.map(normalizeWorkspace);
+                  patch.workspaces = rawList.map(normalizeWorkspace);
                 }
               } catch {
                 // Ignore
               }
             }
-            if (restoredActiveWsId && s.workspaces.some((w) => w.id === restoredActiveWsId)) {
-              s.activeWorkspaceId = restoredActiveWsId;
+            const nextWorkspaces = patch.workspaces ?? s.workspaces;
+            if (restoredActiveWsId && nextWorkspaces.some((w) => w.id === restoredActiveWsId)) {
+              patch.activeWorkspaceId = restoredActiveWsId;
             }
             if (presetsRaw) {
               try {
                 const parsed = JSON.parse(presetsRaw) as FilterPreset[];
                 if (Array.isArray(parsed) && parsed.length > 0) {
-                  s.filterPresets = parsed;
+                  patch.filterPresets = parsed;
                 }
               } catch {
                 // Ignore
@@ -496,7 +503,7 @@ export const useExplorerStore = create<ExplorerStore>()(
               try {
                 const parsed = JSON.parse(filterHistoryRaw) as FilterHistoryItem[];
                 if (Array.isArray(parsed)) {
-                  s.filterHistory = parsed;
+                  patch.filterHistory = parsed;
                 }
               } catch {
                 // Ignore
@@ -506,7 +513,7 @@ export const useExplorerStore = create<ExplorerStore>()(
               try {
                 const parsed = JSON.parse(tagsRaw) as TagDefinition[];
                 if (Array.isArray(parsed) && parsed.length > 0) {
-                  s.tags = parsed;
+                  patch.tags = parsed;
                 }
               } catch {
                 // Ignore
@@ -516,7 +523,7 @@ export const useExplorerStore = create<ExplorerStore>()(
               try {
                 const parsed = JSON.parse(fileTagsRaw) as FileTagMap;
                 if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                  s.fileTags = parsed;
+                  patch.fileTags = parsed;
                 }
               } catch {
                 // Ignore
@@ -525,7 +532,7 @@ export const useExplorerStore = create<ExplorerStore>()(
             if (aiRaw) {
               try {
                 const parsed = JSON.parse(aiRaw) as Partial<AiConfig>;
-                s.aiConfig = { ...DEFAULT_AI_CONFIG, ...parsed };
+                patch.aiConfig = { ...DEFAULT_AI_CONFIG, ...parsed };
               } catch {
                 // Ignore
               }
@@ -533,7 +540,7 @@ export const useExplorerStore = create<ExplorerStore>()(
             if (profilesRaw) {
               try {
                 const parsed = JSON.parse(profilesRaw) as AiProfile[];
-                if (Array.isArray(parsed)) s.aiProfiles = parsed;
+                if (Array.isArray(parsed)) patch.aiProfiles = parsed;
               } catch {
                 // Ignore
               }
@@ -542,7 +549,7 @@ export const useExplorerStore = create<ExplorerStore>()(
               try {
                 const parsed = JSON.parse(diffHistoryRaw) as FolderDiffHistoryItem[];
                 if (Array.isArray(parsed)) {
-                  s.folderDiffHistory = sortDiffHistory(parsed);
+                  patch.folderDiffHistory = sortDiffHistory(parsed);
                 }
               } catch {
                 // Ignore
@@ -552,7 +559,7 @@ export const useExplorerStore = create<ExplorerStore>()(
               try {
                 const parsed = JSON.parse(diffIgnoreRaw) as string[];
                 if (Array.isArray(parsed)) {
-                  s.folderDiffIgnorePatterns = parsed;
+                  patch.folderDiffIgnorePatterns = parsed;
                 }
               } catch {
                 // Ignore
@@ -562,23 +569,19 @@ export const useExplorerStore = create<ExplorerStore>()(
               try {
                 const parsed = JSON.parse(networkHostsRaw) as string[];
                 if (Array.isArray(parsed)) {
-                  s.networkHosts = parsed;
+                  patch.networkHosts = parsed;
                 }
               } catch {
                 // Ignore
               }
             }
-            s.initialized = true;
+            return { ...patch, initialized: true };
           });
         } catch {
-          set((s) => {
-            s.initialized = true;
-          });
+          set({ initialized: true });
         }
       } else {
-        set((s) => {
-          s.initialized = true;
-        });
+        set({ initialized: true });
       }
 
       document.documentElement.setAttribute('data-theme', get().theme);
@@ -587,9 +590,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     setActivePane: (paneId) => {
-      set((s) => {
-        s.activePaneId = paneId;
-      });
+      set({ activePaneId: paneId });
     },
 
     applyLayoutPreset: (preset) => {
@@ -598,8 +599,7 @@ export const useExplorerStore = create<ExplorerStore>()(
         const activeTab = currentPane?.tabs.find((t) => t.id === currentPane.activeTabId);
         const defaultPath = activeTab?.path || 'C:\\';
         const next = createPresetLayout(preset, defaultPath);
-        s.layoutTree = next.tree;
-        s.activePaneId = next.activePaneId;
+        return { layoutTree: next.tree, activePaneId: next.activePaneId };
       });
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
@@ -608,8 +608,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     splitActiveOrTargetPane: (paneId, direction, path) => {
       set((s) => {
         const { tree, newPaneId } = splitPane(s.layoutTree, paneId, direction, path);
-        s.layoutTree = tree;
-        s.activePaneId = newPaneId;
+        return { layoutTree: tree, activePaneId: newPaneId };
       });
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
@@ -618,30 +617,28 @@ export const useExplorerStore = create<ExplorerStore>()(
     closeTargetPane: (paneId) => {
       set((s) => {
         const panes = getAllPanes(s.layoutTree);
-        if (panes.length <= 1) return;
+        if (panes.length <= 1) return s;
         const nextTree = closePane(s.layoutTree, paneId);
-        if (nextTree) {
-          s.layoutTree = nextTree;
-          const remaining = getAllPanes(nextTree);
-          if (!findPane(nextTree, s.activePaneId) && remaining[0]) {
-            s.activePaneId = remaining[0].id;
-          }
-        }
+        if (!nextTree) return s;
+        const remaining = getAllPanes(nextTree);
+        const nextActivePaneId =
+          !findPane(nextTree, s.activePaneId) && remaining[0]
+            ? remaining[0].id
+            : s.activePaneId;
+        return { layoutTree: nextTree, activePaneId: nextActivePaneId };
       });
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
     },
 
     setSplitRatio: (splitId, ratio) => {
-      set((s) => {
-        s.layoutTree = updateSplitRatio(s.layoutTree, splitId, ratio);
-      });
+      set((s) => ({ layoutTree: updateSplitRatio(s.layoutTree, splitId, ratio) }));
       scheduleSaveSession(get());
     },
 
     openTab: (paneId, path) => {
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (pane) => {
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (pane) => {
           const active = pane.tabs.find((t) => t.id === pane.activeTabId);
           const tab = createDefaultTab(path || active?.path || 'C:\\');
           return {
@@ -649,16 +646,16 @@ export const useExplorerStore = create<ExplorerStore>()(
             tabs: [...pane.tabs, tab],
             activeTabId: tab.id,
           };
-        });
-        s.activePaneId = paneId;
-      });
+        }),
+        activePaneId: paneId,
+      }));
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
     },
 
     closeTab: (paneId, tabId) => {
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (pane) => {
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (pane) => {
           const target = pane.tabs.find((t) => t.id === tabId);
           if (!target || target.pinned || pane.tabs.length <= 1) return pane;
           const idx = pane.tabs.findIndex((t) => t.id === tabId);
@@ -668,26 +665,26 @@ export const useExplorerStore = create<ExplorerStore>()(
               ? remaining[Math.max(0, idx - 1)].id
               : pane.activeTabId;
           return { ...pane, tabs: remaining, activeTabId: nextActive };
-        });
-      });
+        }),
+      }));
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
     },
 
     closeOtherTabs: (paneId, tabId) => {
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (pane) => {
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (pane) => {
           const remaining = pane.tabs.filter((t) => t.id === tabId || t.pinned);
           return { ...pane, tabs: remaining, activeTabId: tabId };
-        });
-      });
+        }),
+      }));
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
     },
 
     duplicateTab: (paneId, tabId) => {
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (pane) => {
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (pane) => {
           const src = pane.tabs.find((t) => t.id === tabId);
           if (!src) return pane;
           const copy: TabState = {
@@ -703,70 +700,70 @@ export const useExplorerStore = create<ExplorerStore>()(
           const nextTabs = [...pane.tabs];
           nextTabs.splice(idx + 1, 0, copy);
           return { ...pane, tabs: nextTabs, activeTabId: copy.id };
-        });
-      });
+        }),
+      }));
       scheduleSaveSession(get());
     },
 
     togglePinTab: (paneId, tabId) => {
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (pane) => {
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (pane) => {
           const nextTabs = pane.tabs.map((t) =>
             t.id === tabId ? { ...t, pinned: !t.pinned } : t,
           );
           // Pinned tabs stay at front
           nextTabs.sort((a, b) => Number(b.pinned) - Number(a.pinned));
           return { ...pane, tabs: nextTabs };
-        });
-      });
+        }),
+      }));
       scheduleSaveSession(get());
     },
 
     toggleLockTab: (paneId, tabId) => {
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (pane) => ({
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (pane) => ({
           ...pane,
           tabs: pane.tabs.map((t) => (t.id === tabId ? { ...t, locked: !t.locked } : t)),
-        }));
-      });
+        })),
+      }));
       scheduleSaveSession(get());
     },
 
     renameTab: (paneId, tabId, customTitle) => {
       const cleaned = customTitle?.trim();
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (pane) => ({
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (pane) => ({
           ...pane,
           tabs: pane.tabs.map((t) =>
             t.id === tabId ? { ...t, customTitle: cleaned || undefined } : t,
           ),
-        }));
-      });
+        })),
+      }));
       scheduleSaveSession(get());
     },
 
     selectTab: (paneId, tabId) => {
-      set((s) => {
-        s.activePaneId = paneId;
-        s.layoutTree = updatePane(s.layoutTree, paneId, (pane) => ({
+      set((s) => ({
+        activePaneId: paneId,
+        layoutTree: updatePane(s.layoutTree, paneId, (pane) => ({
           ...pane,
           activeTabId: tabId,
-        }));
-      });
+        })),
+      }));
       scheduleSaveSession(get());
     },
 
     moveTab: (sourcePaneId, targetPaneId, tabId, targetIndex) => {
-      set((s) => {
-        s.layoutTree = moveTabBetweenPanes(
+      set((s) => ({
+        layoutTree: moveTabBetweenPanes(
           s.layoutTree,
           sourcePaneId,
           targetPaneId,
           tabId,
           targetIndex,
-        );
-        s.activePaneId = targetPaneId;
-      });
+        ),
+        activePaneId: targetPaneId,
+      }));
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
     },
@@ -774,13 +771,15 @@ export const useExplorerStore = create<ExplorerStore>()(
     cycleActiveTab: (delta) => {
       set((s) => {
         const pane = findPane(s.layoutTree, s.activePaneId);
-        if (!pane || pane.tabs.length <= 1) return;
+        if (!pane || pane.tabs.length <= 1) return s;
         const idx = pane.tabs.findIndex((t) => t.id === pane.activeTabId);
         const nextIdx = (idx + delta + pane.tabs.length) % pane.tabs.length;
-        s.layoutTree = updatePane(s.layoutTree, pane.id, (p) => ({
-          ...p,
-          activeTabId: p.tabs[nextIdx].id,
-        }));
+        return {
+          layoutTree: updatePane(s.layoutTree, pane.id, (p) => ({
+            ...p,
+            activeTabId: p.tabs[nextIdx].id,
+          })),
+        };
       });
       scheduleSaveSession(get());
     },
@@ -796,8 +795,8 @@ export const useExplorerStore = create<ExplorerStore>()(
         return;
       }
 
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (p) => ({
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (p) => ({
           ...p,
           tabs: p.tabs.map((t) => {
             if (t.id !== tabId) return t;
@@ -813,15 +812,15 @@ export const useExplorerStore = create<ExplorerStore>()(
               filter: { ...t.filter, deepSearch: false },
             };
           }),
-        }));
-      });
+        })),
+      }));
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
     },
 
     goBack: (paneId, tabId) => {
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (p) => ({
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (p) => ({
           ...p,
           tabs: p.tabs.map((t) => {
             if (t.id !== tabId || t.historyIndex <= 0) return t;
@@ -836,15 +835,15 @@ export const useExplorerStore = create<ExplorerStore>()(
               filter: { ...t.filter, deepSearch: false },
             };
           }),
-        }));
-      });
+        })),
+      }));
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
     },
 
     goForward: (paneId, tabId) => {
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (p) => ({
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (p) => ({
           ...p,
           tabs: p.tabs.map((t) => {
             if (t.id !== tabId || t.historyIndex >= t.history.length - 1) return t;
@@ -859,8 +858,8 @@ export const useExplorerStore = create<ExplorerStore>()(
               filter: { ...t.filter, deepSearch: false },
             };
           }),
-        }));
-      });
+        })),
+      }));
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
     },
@@ -876,8 +875,8 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     updateTabState: (paneId, tabId, updater) => {
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (p: PaneNode) => ({
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (p: PaneNode) => ({
           ...p,
           tabs: p.tabs.map((t) => {
             if (t.id !== tabId) return t;
@@ -889,8 +888,8 @@ export const useExplorerStore = create<ExplorerStore>()(
             updater(clone);
             return clone;
           }),
-        }));
-      });
+        })),
+      }));
       scheduleSaveSession(get());
     },
 
@@ -901,76 +900,55 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     setSelectedPaths: (paneId, tabId, paths) => {
-      set((s) => {
-        s.layoutTree = updatePane(s.layoutTree, paneId, (p) => ({
+      set((s) => ({
+        layoutTree: updatePane(s.layoutTree, paneId, (p) => ({
           ...p,
           tabs: p.tabs.map((t) => (t.id === tabId ? { ...t, selectedPaths: paths } : t)),
-        }));
-      });
+        })),
+      }));
     },
 
     setClipboard: (clipboard) => {
-      set((s) => {
-        s.clipboard = clipboard;
-      });
+      set({ clipboard });
     },
 
     setPreviewVisible: (visible) => {
-      set((s) => {
-        s.previewVisible = visible;
-      });
+      set({ previewVisible: visible });
       scheduleSaveSession(get());
     },
 
     setPreviewWidth: (width) => {
-      set((s) => {
-        const maxW =
-          typeof window !== 'undefined'
-            ? Math.max(640, Math.floor(window.innerWidth * 0.8))
-            : 1400;
-        s.previewWidth = Math.max(240, Math.min(maxW, Math.round(width)));
-      });
+      const maxW =
+        typeof window !== 'undefined'
+          ? Math.max(640, Math.floor(window.innerWidth * 0.8))
+          : 1400;
+      set({ previewWidth: Math.max(240, Math.min(maxW, Math.round(width))) });
       scheduleSaveSession(get());
     },
 
     setSidebarVisible: (visible) => {
-      set((s) => {
-        s.sidebarVisible = visible;
-      });
+      set({ sidebarVisible: visible });
       scheduleSaveSession(get());
     },
 
     toggleTheme: () => {
-      set((s) => {
-        s.theme = s.theme === 'dark' ? 'light' : 'dark';
-      });
+      set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' }));
       document.documentElement.setAttribute('data-theme', get().theme);
       scheduleSaveSession(get());
     },
 
-    setFontScale: (scale) => {
-      const clamped = Math.min(1.6, Math.max(0.75, Math.round(scale * 100) / 100));
-      set((s) => {
-        s.fontScale = clamped;
-      });
-      document.documentElement.style.fontSize = `${16 * clamped}px`;
-      scheduleSaveSession(get());
-    },
-
     adjustFontScale: (delta) => {
-      get().setFontScale(get().fontScale + delta);
+      applyFontScale(get().fontScale + delta);
     },
 
     resetFontScale: () => {
-      get().setFontScale(1);
+      applyFontScale(1);
     },
 
     setColumnWidth: (col, width) => {
       const [min, max] = COLUMN_BOUNDS[col];
       const clamped = Math.round(Math.min(max, Math.max(min, width)));
-      set((s) => {
-        s.columnWidths[col] = clamped;
-      });
+      set((s) => ({ columnWidths: { ...s.columnWidths, [col]: clamped } }));
       scheduleSaveSession(get());
     },
 
@@ -979,28 +957,22 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     toggleShowHiddenFiles: () => {
-      set((s) => {
-        s.showHiddenFiles = !s.showHiddenFiles;
-      });
+      set((s) => ({ showHiddenFiles: !s.showHiddenFiles }));
       scheduleSaveSession(get());
     },
 
     toggleGridLines: () => {
-      set((s) => {
-        s.showGridLines = !s.showGridLines;
-      });
+      set((s) => ({ showGridLines: !s.showGridLines }));
       scheduleSaveSession(get());
     },
 
     addFilterPreset: (name, color, criteria) => {
-      set((s) => {
-        s.filterPresets.push({
-          id: genId('preset'),
-          name,
-          color,
-          criteria: { ...criteria },
-        });
-      });
+      set((s) => ({
+        filterPresets: [
+          ...s.filterPresets,
+          { id: genId('preset'), name, color, criteria: { ...criteria } },
+        ],
+      }));
       if (isTauri()) {
         tauriApi
           .saveAppData('filter_presets', JSON.stringify(get().filterPresets))
@@ -1009,9 +981,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     deleteFilterPreset: (id) => {
-      set((s) => {
-        s.filterPresets = s.filterPresets.filter((p) => p.id !== id);
-      });
+      set((s) => ({ filterPresets: s.filterPresets.filter((p) => p.id !== id) }));
       if (isTauri()) {
         tauriApi
           .saveAppData('filter_presets', JSON.stringify(get().filterPresets))
@@ -1023,9 +993,7 @@ export const useExplorerStore = create<ExplorerStore>()(
       const prev = get().filterHistory;
       const next = upsertFilterHistory(prev, criteria, { aiPrompt, tags: get().tags });
       if (next === prev) return;
-      set((s) => {
-        s.filterHistory = next;
-      });
+      set({ filterHistory: next });
       if (isTauri()) {
         tauriApi
           .saveAppData('filter_history', JSON.stringify(get().filterHistory))
@@ -1034,9 +1002,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     deleteFilterHistoryItem: (id) => {
-      set((s) => {
-        s.filterHistory = removeFilterHistoryItem(s.filterHistory, id);
-      });
+      set((s) => ({ filterHistory: s.filterHistory.filter((item) => item.id !== id) }));
       if (isTauri()) {
         tauriApi
           .saveAppData('filter_history', JSON.stringify(get().filterHistory))
@@ -1045,9 +1011,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     clearFilterHistory: () => {
-      set((s) => {
-        s.filterHistory = clearFilterHistoryList();
-      });
+      set({ filterHistory: [] });
       if (isTauri()) {
         tauriApi
           .saveAppData('filter_history', JSON.stringify(get().filterHistory))
@@ -1063,9 +1027,7 @@ export const useExplorerStore = create<ExplorerStore>()(
         name: trimmed,
         color,
       };
-      set((s) => {
-        s.tags.push(newTag);
-      });
+      set((s) => ({ tags: [...s.tags, newTag] }));
       if (isTauri()) {
         tauriApi.saveAppData('tags', JSON.stringify(get().tags)).catch(() => {});
       }
@@ -1073,26 +1035,27 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     updateTag: (id, patch) => {
-      set((s) => {
-        const target = s.tags.find((t) => t.id === id);
-        if (!target) return;
-        if (patch.name !== undefined && patch.name.trim()) {
-          target.name = patch.name.trim();
-        }
-        if (patch.color !== undefined) {
-          target.color = patch.color;
-        }
-      });
+      set((s) => ({
+        tags: s.tags.map((t) =>
+          t.id !== id
+            ? t
+            : {
+                ...t,
+                name: patch.name !== undefined && patch.name.trim() ? patch.name.trim() : t.name,
+                color: patch.color !== undefined ? patch.color : t.color,
+              },
+        ),
+      }));
       if (isTauri()) {
         tauriApi.saveAppData('tags', JSON.stringify(get().tags)).catch(() => {});
       }
     },
 
     deleteTag: (id) => {
-      set((s) => {
-        s.tags = s.tags.filter((t) => t.id !== id);
-        s.fileTags = removeTagDefinitionFromMap(s.fileTags, id);
-      });
+      set((s) => ({
+        tags: s.tags.filter((t) => t.id !== id),
+        fileTags: removeTagDefinitionFromMap(s.fileTags, id),
+      }));
       if (isTauri()) {
         tauriApi.saveAppData('tags', JSON.stringify(get().tags)).catch(() => {});
         tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
@@ -1101,9 +1064,7 @@ export const useExplorerStore = create<ExplorerStore>()(
 
     togglePathsTag: (paths, tagId) => {
       const { next, added } = toggleTagOnPaths(get().fileTags, paths, tagId);
-      set((s) => {
-        s.fileTags = next;
-      });
+      set({ fileTags: next });
       if (isTauri()) {
         tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
       }
@@ -1113,9 +1074,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     clearPathsTags: (paths) => {
       const next = clearTagsOnPaths(get().fileTags, paths);
       if (next === get().fileTags) return;
-      set((s) => {
-        s.fileTags = next;
-      });
+      set({ fileTags: next });
       if (isTauri()) {
         tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
       }
@@ -1124,9 +1083,7 @@ export const useExplorerStore = create<ExplorerStore>()(
     remapFileTagPath: (oldPath, newPath) => {
       const next = remapTaggedPath(get().fileTags, oldPath, newPath);
       if (next === get().fileTags) return;
-      set((s) => {
-        s.fileTags = next;
-      });
+      set({ fileTags: next });
       if (isTauri()) {
         tauriApi.saveAppData('file_tags', JSON.stringify(get().fileTags)).catch(() => {});
       }
@@ -1152,8 +1109,7 @@ export const useExplorerStore = create<ExplorerStore>()(
           },
           updatedAt: now,
         };
-        s.workspaces.push(ws);
-        s.activeWorkspaceId = ws.id;
+        return { workspaces: [...s.workspaces, ws], activeWorkspaceId: ws.id };
       });
       if (isTauri()) {
         tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
@@ -1168,12 +1124,21 @@ export const useExplorerStore = create<ExplorerStore>()(
       let savedName = '';
       const now = Date.now();
       set((s) => {
-        const ws = s.workspaces.find((w) => w.id === activeId);
-        if (!ws) return;
-        ws.layoutTree = cloneLayoutTree(s.layoutTree);
-        ws.activePaneId = s.activePaneId;
-        ws.updatedAt = now;
-        savedName = ws.name;
+        const target = s.workspaces.find((w) => w.id === activeId);
+        if (!target) return s;
+        savedName = target.name;
+        return {
+          workspaces: s.workspaces.map((w) =>
+            w.id !== activeId
+              ? w
+              : {
+                  ...w,
+                  layoutTree: cloneLayoutTree(s.layoutTree),
+                  activePaneId: s.activePaneId,
+                  updatedAt: now,
+                },
+          ),
+        };
       });
       if (!savedName) return;
       if (isTauri()) {
@@ -1187,27 +1152,31 @@ export const useExplorerStore = create<ExplorerStore>()(
       if (!targetExists) return;
       set((s) => {
         const ws = s.workspaces.find((w) => w.id === id);
-        if (!ws) return;
-        s.layoutTree = cloneLayoutTree(ws.layoutTree);
-        s.activePaneId = ws.activePaneId;
-        s.activeWorkspaceId = ws.id;
+        if (!ws) return s;
+        return {
+          layoutTree: cloneLayoutTree(ws.layoutTree),
+          activePaneId: ws.activePaneId,
+          activeWorkspaceId: ws.id,
+        };
       });
       syncWatchersFromTree(get().layoutTree);
       scheduleSaveSession(get());
     },
 
     updateWorkspaceMeta: (id, patch) => {
-      set((s) => {
-        const ws = s.workspaces.find((w) => w.id === id);
-        if (!ws) return;
-        if (typeof patch.name === 'string') {
-          const trimmed = patch.name.trim();
-          if (trimmed) ws.name = trimmed;
-        }
-        if (patch.color) ws.color = patch.color;
-        if (patch.icon) ws.icon = patch.icon;
-        ws.updatedAt = Date.now();
-      });
+      set((s) => ({
+        workspaces: s.workspaces.map((ws) => {
+          if (ws.id !== id) return ws;
+          const trimmed = typeof patch.name === 'string' ? patch.name.trim() : '';
+          return {
+            ...ws,
+            name: trimmed || ws.name,
+            color: patch.color || ws.color,
+            icon: patch.icon || ws.icon,
+            updatedAt: Date.now(),
+          };
+        }),
+      }));
       if (isTauri()) {
         tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
       }
@@ -1219,7 +1188,7 @@ export const useExplorerStore = create<ExplorerStore>()(
       const copyName = `${src.name} (Copy)`;
       set((s) => {
         const idx = s.workspaces.findIndex((w) => w.id === id);
-        if (idx === -1) return;
+        if (idx === -1) return s;
         const orig = s.workspaces[idx];
         const now = Date.now();
         const treeToClone = orig.layoutTree;
@@ -1244,7 +1213,13 @@ export const useExplorerStore = create<ExplorerStore>()(
               },
           updatedAt: now,
         };
-        s.workspaces.splice(idx + 1, 0, cloned);
+        return {
+          workspaces: [
+            ...s.workspaces.slice(0, idx + 1),
+            cloned,
+            ...s.workspaces.slice(idx + 1),
+          ],
+        };
       });
       if (isTauri()) {
         tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
@@ -1255,12 +1230,14 @@ export const useExplorerStore = create<ExplorerStore>()(
     reorderWorkspace: (id, direction) => {
       set((s) => {
         const idx = s.workspaces.findIndex((w) => w.id === id);
-        if (idx === -1) return;
+        if (idx === -1) return s;
         const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
-        if (targetIdx < 0 || targetIdx >= s.workspaces.length) return;
-        const tmp = s.workspaces[idx];
-        s.workspaces[idx] = s.workspaces[targetIdx];
-        s.workspaces[targetIdx] = tmp;
+        if (targetIdx < 0 || targetIdx >= s.workspaces.length) return s;
+        const next = [...s.workspaces];
+        const tmp = next[idx];
+        next[idx] = next[targetIdx];
+        next[targetIdx] = tmp;
+        return { workspaces: next };
       });
       if (isTauri()) {
         tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
@@ -1270,20 +1247,31 @@ export const useExplorerStore = create<ExplorerStore>()(
     saveWorkspaceSnapshot: (id) => {
       let wsName = '';
       set((s) => {
-        const ws = s.workspaces.find((w) => w.id === id);
-        if (!ws) return;
+        const target = s.workspaces.find((w) => w.id === id);
+        if (!target) return s;
         const now = Date.now();
-        if (s.activeWorkspaceId === id) {
-          ws.layoutTree = cloneLayoutTree(s.layoutTree);
-          ws.activePaneId = s.activePaneId;
-        }
-        ws.snapshot = {
-          layoutTree: cloneLayoutTree(ws.layoutTree),
-          activePaneId: ws.activePaneId,
-          savedAt: now,
+        wsName = target.name;
+        const nextTree =
+          s.activeWorkspaceId === id ? cloneLayoutTree(s.layoutTree) : target.layoutTree;
+        const nextActivePaneId =
+          s.activeWorkspaceId === id ? s.activePaneId : target.activePaneId;
+        return {
+          workspaces: s.workspaces.map((ws) =>
+            ws.id !== id
+              ? ws
+              : {
+                  ...ws,
+                  layoutTree: nextTree,
+                  activePaneId: nextActivePaneId,
+                  snapshot: {
+                    layoutTree: cloneLayoutTree(nextTree),
+                    activePaneId: nextActivePaneId,
+                    savedAt: now,
+                  },
+                  updatedAt: now,
+                },
+          ),
         };
-        ws.updatedAt = now;
-        wsName = ws.name;
       });
       if (!wsName) return;
       if (isTauri()) {
@@ -1296,17 +1284,29 @@ export const useExplorerStore = create<ExplorerStore>()(
       let restoredName = '';
       let isActive = false;
       set((s) => {
-        const ws = s.workspaces.find((w) => w.id === id);
-        if (!ws || !ws.snapshot) return;
-        ws.layoutTree = cloneLayoutTree(ws.snapshot.layoutTree);
-        ws.activePaneId = ws.snapshot.activePaneId;
-        ws.updatedAt = Date.now();
-        restoredName = ws.name;
-        if (s.activeWorkspaceId === id) {
-          s.layoutTree = cloneLayoutTree(ws.snapshot.layoutTree);
-          s.activePaneId = ws.snapshot.activePaneId;
-          isActive = true;
-        }
+        const target = s.workspaces.find((w) => w.id === id);
+        if (!target || !target.snapshot) return s;
+        const snap = target.snapshot;
+        restoredName = target.name;
+        isActive = s.activeWorkspaceId === id;
+        return {
+          workspaces: s.workspaces.map((ws) =>
+            ws.id !== id
+              ? ws
+              : {
+                  ...ws,
+                  layoutTree: cloneLayoutTree(snap.layoutTree),
+                  activePaneId: snap.activePaneId,
+                  updatedAt: Date.now(),
+                },
+          ),
+          ...(isActive
+            ? {
+                layoutTree: cloneLayoutTree(snap.layoutTree),
+                activePaneId: snap.activePaneId,
+              }
+            : {}),
+        };
       });
       if (!restoredName) return;
       if (isTauri()) {
@@ -1320,10 +1320,10 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     deleteWorkspace: (id) => {
-      set((s) => {
-        s.workspaces = s.workspaces.filter((w) => w.id !== id);
-        if (s.activeWorkspaceId === id) s.activeWorkspaceId = null;
-      });
+      set((s) => ({
+        workspaces: s.workspaces.filter((w) => w.id !== id),
+        activeWorkspaceId: s.activeWorkspaceId === id ? null : s.activeWorkspaceId,
+      }));
       if (isTauri()) {
         tauriApi.saveAppData('workspaces', JSON.stringify(get().workspaces)).catch(() => {});
       }
@@ -1331,70 +1331,53 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     triggerRefresh: (dirPath) => {
-      set((s) => {
-        const key = dirPath || '__all__';
-        s.refreshSignals[key] = (s.refreshSignals[key] || 0) + 1;
-      });
+      const key = dirPath || '__all__';
+      set((s) => ({
+        refreshSignals: { ...s.refreshSignals, [key]: (s.refreshSignals[key] || 0) + 1 },
+      }));
     },
 
     setRenamingTarget: (target) => {
-      set((s) => {
-        s.renamingTarget = target;
-      });
+      set({ renamingTarget: target });
     },
 
     pushToast: (kind, message) => {
       const id = genId('toast');
-      set((s) => {
-        s.toasts.push({ id, kind, message });
-        if (s.toasts.length > 5) s.toasts.shift();
-      });
+      set((s) => ({ toasts: [...s.toasts, { id, kind, message }].slice(-5) }));
       setTimeout(() => {
         get().dismissToast(id);
       }, 3600);
     },
 
     dismissToast: (id) => {
-      set((s) => {
-        s.toasts = s.toasts.filter((t) => t.id !== id);
-      });
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
     },
 
     setActiveOp: (op) => {
-      set((s) => {
-        s.activeOp = op;
-      });
+      set({ activeOp: op });
     },
 
     openDiskAnalyzer: (path) => {
-      set((s) => {
-        s.diskAnalyzerOpen = true;
-        if (path) s.diskAnalyzerPath = path;
-      });
+      set((s) => ({
+        diskAnalyzerOpen: true,
+        diskAnalyzerPath: path || s.diskAnalyzerPath,
+      }));
     },
 
     closeDiskAnalyzer: () => {
-      set((s) => {
-        s.diskAnalyzerOpen = false;
-      });
+      set({ diskAnalyzerOpen: false });
     },
 
     openUpdater: () => {
-      set((s) => {
-        s.updaterOpen = true;
-      });
+      set({ updaterOpen: true });
     },
 
     closeUpdater: () => {
-      set((s) => {
-        s.updaterOpen = false;
-      });
+      set({ updaterOpen: false });
     },
 
     setAiConfig: (partial) => {
-      set((s) => {
-        s.aiConfig = { ...s.aiConfig, ...partial };
-      });
+      set((s) => ({ aiConfig: { ...s.aiConfig, ...partial } }));
       if (isTauri()) {
         tauriApi
           .saveAppData('ai_config', JSON.stringify(get().aiConfig))
@@ -1410,11 +1393,11 @@ export const useExplorerStore = create<ExplorerStore>()(
         name: trimmed,
         config: { ...config },
       };
-      set((s) => {
-        s.aiProfiles.push(profile);
-        s.activeAiProfileId = profile.id;
-        s.aiConfig = { ...config };
-      });
+      set((s) => ({
+        aiProfiles: [...s.aiProfiles, profile],
+        activeAiProfileId: profile.id,
+        aiConfig: { ...config },
+      }));
       if (isTauri()) {
         tauriApi
           .saveAppData('ai_profiles', JSON.stringify(get().aiProfiles))
@@ -1429,9 +1412,9 @@ export const useExplorerStore = create<ExplorerStore>()(
     selectAiProfile: (id) => {
       const prof = get().aiProfiles.find((p) => p.id === id);
       if (!prof) return;
-      set((s) => {
-        s.activeAiProfileId = prof.id;
-        s.aiConfig = { ...DEFAULT_AI_CONFIG, ...prof.config };
+      set({
+        activeAiProfileId: prof.id,
+        aiConfig: { ...DEFAULT_AI_CONFIG, ...prof.config },
       });
       if (isTauri()) {
         tauriApi
@@ -1441,10 +1424,10 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     deleteAiProfile: (id) => {
-      set((s) => {
-        s.aiProfiles = s.aiProfiles.filter((p) => p.id !== id);
-        if (s.activeAiProfileId === id) s.activeAiProfileId = null;
-      });
+      set((s) => ({
+        aiProfiles: s.aiProfiles.filter((p) => p.id !== id),
+        activeAiProfileId: s.activeAiProfileId === id ? null : s.activeAiProfileId,
+      }));
       if (isTauri()) {
         tauriApi
           .saveAppData('ai_profiles', JSON.stringify(get().aiProfiles))
@@ -1453,56 +1436,39 @@ export const useExplorerStore = create<ExplorerStore>()(
     },
 
     openAiSettings: () => {
-      set((s) => {
-        s.aiSettingsOpen = true;
-      });
+      set({ aiSettingsOpen: true });
     },
 
     closeAiSettings: () => {
-      set((s) => {
-        s.aiSettingsOpen = false;
-      });
+      set({ aiSettingsOpen: false });
     },
 
     openAiDiff: (pathA, pathB) => {
-      set((s) => {
-        s.aiDiffPresetPaths = pathA && pathB ? { pathA, pathB } : null;
-        s.aiDiffOpen = true;
+      set({
+        aiDiffPresetPaths: pathA && pathB ? { pathA, pathB } : null,
+        aiDiffOpen: true,
       });
     },
 
     closeAiDiff: () => {
-      set((s) => {
-        s.aiDiffOpen = false;
-        s.aiDiffPresetPaths = null;
-      });
+      set({ aiDiffOpen: false, aiDiffPresetPaths: null });
     },
 
     openBatchRename: (paths) => {
       if (paths.length === 0) return;
-      set((s) => {
-        s.batchRenamePaths = [...paths];
-        s.batchRenameOpen = true;
-      });
+      set({ batchRenamePaths: [...paths], batchRenameOpen: true });
     },
 
     closeBatchRename: () => {
-      set((s) => {
-        s.batchRenameOpen = false;
-        s.batchRenamePaths = [];
-      });
+      set({ batchRenameOpen: false, batchRenamePaths: [] });
     },
 
     openSystemSettings: () => {
-      set((s) => {
-        s.systemSettingsOpen = true;
-      });
+      set({ systemSettingsOpen: true });
     },
 
     closeSystemSettings: () => {
-      set((s) => {
-        s.systemSettingsOpen = false;
-      });
+      set({ systemSettingsOpen: false });
     },
 
     openFolderDiff: (left, right, options) => {
@@ -1510,157 +1476,139 @@ export const useExplorerStore = create<ExplorerStore>()(
         const panes = getAllPanes(s.layoutTree);
         const p0Tab = panes[0]?.tabs.find((t) => t.id === panes[0].activeTabId);
         const p1Tab = panes[1]?.tabs.find((t) => t.id === panes[1].activeTabId);
-        s.folderDiffLeft = left ?? p0Tab?.path ?? 'C:\\';
-        s.folderDiffRight = right ?? p1Tab?.path ?? p0Tab?.path ?? 'C:\\';
-        s.folderDiffAutoRun = Boolean(options?.autoRun);
-        s.folderDiffRunNonce += 1;
-        s.folderDiffOpen = true;
+        return {
+          folderDiffLeft: left ?? p0Tab?.path ?? 'C:\\',
+          folderDiffRight: right ?? p1Tab?.path ?? p0Tab?.path ?? 'C:\\',
+          folderDiffAutoRun: Boolean(options?.autoRun),
+          folderDiffRunNonce: s.folderDiffRunNonce + 1,
+          folderDiffOpen: true,
+        };
       });
     },
 
     closeFolderDiff: () => {
-      set((s) => {
-        s.folderDiffOpen = false;
-        s.folderDiffAutoRun = false;
-      });
+      set({ folderDiffOpen: false, folderDiffAutoRun: false });
     },
 
     setFolderComparePendingLeft: (path) => {
-      set((s) => {
-        s.folderComparePendingLeft = path;
-      });
+      set({ folderComparePendingLeft: path });
     },
 
     setTabSelectedDir: (tabId, dirPath) => {
       set((s) => {
+        const next = { ...s.tabSelectedDir };
         if (dirPath === null) {
-          delete s.tabSelectedDir[tabId];
+          delete next[tabId];
         } else {
-          s.tabSelectedDir[tabId] = dirPath;
+          next[tabId] = dirPath;
         }
+        return { tabSelectedDir: next };
       });
     },
 
     saveFolderDiffHistory: (item) => {
       set((s) => {
         const next = upsertDiffHistory(s.folderDiffHistory, item);
-        s.folderDiffHistory = next;
         if (isTauri()) {
           tauriApi
             .saveAppData('diff_history', JSON.stringify(next))
             .catch(() => {});
         }
+        return { folderDiffHistory: next };
       });
     },
 
     togglePinFolderDiffHistory: (id, customName) => {
       set((s) => {
         const next = togglePinDiffHistory(s.folderDiffHistory, id, customName);
-        s.folderDiffHistory = next;
         if (isTauri()) {
           tauriApi
             .saveAppData('diff_history', JSON.stringify(next))
             .catch(() => {});
         }
+        return { folderDiffHistory: next };
       });
     },
 
     deleteFolderDiffHistory: (id) => {
       set((s) => {
-        const next = removeDiffHistoryItem(s.folderDiffHistory, id);
-        s.folderDiffHistory = next;
+        const next = s.folderDiffHistory.filter((x) => x.id !== id);
         if (isTauri()) {
           tauriApi
             .saveAppData('diff_history', JSON.stringify(next))
             .catch(() => {});
         }
+        return { folderDiffHistory: next };
       });
     },
 
     clearFolderDiffHistory: (includePinned = false) => {
       set((s) => {
         const next = clearDiffHistory(s.folderDiffHistory, includePinned);
-        s.folderDiffHistory = next;
         if (isTauri()) {
           tauriApi
             .saveAppData('diff_history', JSON.stringify(next))
             .catch(() => {});
         }
+        return { folderDiffHistory: next };
       });
     },
 
     setFolderDiffIgnorePatterns: (patterns) => {
-      set((s) => {
-        const seen = new Set<string>();
-        const cleaned: string[] = [];
-        for (const p of patterns) {
-          const trimmed = p.trim();
-          const key = trimmed.toLowerCase();
-          if (trimmed && !seen.has(key)) {
-            seen.add(key);
-            cleaned.push(trimmed);
-          }
+      const seen = new Set<string>();
+      const cleaned: string[] = [];
+      for (const p of patterns) {
+        const trimmed = p.trim();
+        const key = trimmed.toLowerCase();
+        if (trimmed && !seen.has(key)) {
+          seen.add(key);
+          cleaned.push(trimmed);
         }
-        s.folderDiffIgnorePatterns = cleaned;
-        if (isTauri()) {
-          tauriApi
-            .saveAppData('diff_ignore_patterns', JSON.stringify(cleaned))
-            .catch(() => {});
-        }
-      });
+      }
+      set({ folderDiffIgnorePatterns: cleaned });
+      if (isTauri()) {
+        tauriApi
+          .saveAppData('diff_ignore_patterns', JSON.stringify(cleaned))
+          .catch(() => {});
+      }
     },
 
     resetFolderDiffIgnorePatterns: () => {
-      set((s) => {
-        s.folderDiffIgnorePatterns = [...DEFAULT_DIFF_IGNORE_PATTERNS];
-        if (isTauri()) {
-          tauriApi
-            .saveAppData(
-              'diff_ignore_patterns',
-              JSON.stringify(DEFAULT_DIFF_IGNORE_PATTERNS),
-            )
-            .catch(() => {});
-        }
-      });
+      set({ folderDiffIgnorePatterns: [...DEFAULT_DIFF_IGNORE_PATTERNS] });
+      if (isTauri()) {
+        tauriApi
+          .saveAppData(
+            'diff_ignore_patterns',
+            JSON.stringify(DEFAULT_DIFF_IGNORE_PATTERNS),
+          )
+          .catch(() => {});
+      }
     },
 
     setDraggingFiles: (payload) => {
-      set((s) => {
-        s.draggingFiles = payload;
-        if (!payload) {
-          s.dragDropTargetDir = null;
-        }
-      });
+      set((s) => ({
+        draggingFiles: payload,
+        dragDropTargetDir: payload ? s.dragDropTargetDir : null,
+      }));
     },
 
     setDragDropTargetDir: (dir) => {
-      set((s) => {
-        if (s.dragDropTargetDir !== dir) {
-          s.dragDropTargetDir = dir;
-        }
-      });
+      set((s) => (s.dragDropTargetDir !== dir ? { dragDropTargetDir: dir } : s));
     },
 
     performFileDrop: async (destDir, mode) => {
       const drag = get().draggingFiles;
       if (!drag || drag.paths.length === 0 || !isTauri()) {
-        set((s) => {
-          s.draggingFiles = null;
-        });
+        set({ draggingFiles: null });
         return;
       }
 
-      const norm = (p: string) => {
-        let s = p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
-        if (s.length === 2 && s.endsWith(':')) s += '\\';
-        return s;
-      };
-      const normDest = norm(destDir);
+      const normDest = normalizeWinPathKey(destDir);
 
       const validSources = drag.paths.filter((srcPath) => {
-        const normSrc = norm(srcPath);
+        const normSrc = normalizeWinPathKey(srcPath);
         const parent = getParentPath(srcPath);
-        const normParent = parent ? norm(parent) : '';
+        const normParent = parent ? normalizeWinPathKey(parent) : '';
         if (normParent === normDest) return false;
         if (normDest === normSrc || normDest.startsWith(`${normSrc.replace(/\\+$/, '')}\\`)) {
           return false;
@@ -1669,9 +1617,7 @@ export const useExplorerStore = create<ExplorerStore>()(
       });
 
       if (validSources.length === 0) {
-        set((s) => {
-          s.draggingFiles = null;
-        });
+        set({ draggingFiles: null });
         return;
       }
 
@@ -1686,9 +1632,7 @@ export const useExplorerStore = create<ExplorerStore>()(
             `Thư mục "${getBaseName(destDir)}" đã có ${conflicts.length} mục trùng tên:\n${previewNames}${extra}\n\nBạn có muốn GHI ĐÈ không?`,
           );
           if (!confirmed) {
-            set((s) => {
-              s.draggingFiles = null;
-            });
+            set({ draggingFiles: null });
             return;
           }
           overwrite = true;
@@ -1723,10 +1667,7 @@ export const useExplorerStore = create<ExplorerStore>()(
       } catch (err) {
         get().pushToast('error', String(err));
       } finally {
-        set((s) => {
-          s.draggingFiles = null;
-          s.dragDropTargetDir = null;
-        });
+        set({ draggingFiles: null, dragDropTargetDir: null });
       }
     },
 
@@ -1737,10 +1678,10 @@ export const useExplorerStore = create<ExplorerStore>()(
         const lower = cleaned.toLowerCase();
         const filtered = s.networkHosts.filter((h) => h.toLowerCase() !== lower);
         const next = [cleaned, ...filtered].slice(0, 20);
-        s.networkHosts = next;
         if (isTauri()) {
           tauriApi.saveAppData('network_hosts', JSON.stringify(next)).catch(() => {});
         }
+        return { networkHosts: next };
       });
     },
 
@@ -1748,11 +1689,11 @@ export const useExplorerStore = create<ExplorerStore>()(
       const lower = path.toLowerCase();
       set((s) => {
         const next = s.networkHosts.filter((h) => h.toLowerCase() !== lower);
-        s.networkHosts = next;
         if (isTauri()) {
           tauriApi.saveAppData('network_hosts', JSON.stringify(next)).catch(() => {});
         }
+        return { networkHosts: next };
       });
     },
-  })),
-);
+  };
+});

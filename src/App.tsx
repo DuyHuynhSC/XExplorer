@@ -1,12 +1,4 @@
 import React, { useEffect } from 'react';
-import {
-  DndContext,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from '@dnd-kit/core';
 import { AiDiffModal } from './components/AI/AiDiffModal';
 import { AiSettingsModal } from './components/AI/AiSettingsModal';
 import { BatchRenameModal } from './components/Common/BatchRenameModal';
@@ -23,7 +15,6 @@ import { SystemUpdaterModal } from './components/Updater/SystemUpdaterModal';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { isTauri, tauriApi } from './services/tauriApi';
 import { useExplorerStore } from './store/useExplorerStore';
-import { findPane } from './utils/layoutTree';
 
 export const App: React.FC = () => {
   const {
@@ -34,7 +25,6 @@ export const App: React.FC = () => {
     previewVisible,
     initialize,
     openTab,
-    moveTab,
     triggerRefresh,
     setActiveOp,
     openDiskAnalyzer,
@@ -42,12 +32,6 @@ export const App: React.FC = () => {
   } = useExplorerStore();
 
   useKeyboardShortcuts();
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 6 },
-    }),
-  );
 
   useEffect(() => {
     initialize();
@@ -116,48 +100,14 @@ export const App: React.FC = () => {
       .catch(() => {});
   }, [initialized, activePaneId, openTab]);
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over) return;
-
-    const activeData = active.data.current as
-      | { type: string; paneId: string; tabId: string }
-      | undefined;
-    if (!activeData || activeData.type !== 'tab') return;
-
-    const overData = over.data.current as
-      | { type: string; paneId: string; tabId?: string }
-      | undefined;
-    if (!overData) return;
-
-    const targetPaneId = overData.paneId;
-    const targetPane = findPane(layoutTree, targetPaneId);
-    if (!targetPane) return;
-
-    if (overData.type === 'tab' && overData.tabId) {
-      if (activeData.tabId === overData.tabId) return;
-      const targetIndex = targetPane.tabs.findIndex((t) => t.id === overData.tabId);
-      moveTab(activeData.paneId, targetPaneId, activeData.tabId, targetIndex);
-    } else if (overData.type === 'pane') {
-      if (activeData.paneId === targetPaneId) return;
-      moveTab(activeData.paneId, targetPaneId, activeData.tabId);
-    }
-  };
-
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden">
       <Toolbar />
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {sidebarVisible && <Sidebar />}
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragEnd={handleDragEnd}
-        >
-          <main className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
-            <LayoutRenderer node={layoutTree} />
-          </main>
-        </DndContext>
+        <main className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
+          <LayoutRenderer node={layoutTree} />
+        </main>
         {previewVisible && <PreviewPanel />}
       </div>
       <DiskAnalyzerModal />

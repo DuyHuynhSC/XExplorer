@@ -5,8 +5,6 @@ pub async fn open_path(path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
         tokio::task::spawn_blocking(move || {
-            use std::ffi::OsStr;
-            use std::os::windows::ffi::OsStrExt;
             use std::path::Path;
             use windows::core::PCWSTR;
             use windows::Win32::Foundation::HWND;
@@ -21,14 +19,11 @@ pub async fn open_path(path: String) -> Result<(), String> {
                 return Err(format!("Tệp không tồn tại: {}", path));
             }
 
-            let file_w: Vec<u16> = OsStr::new(&path)
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
+            let file_w = crate::util::to_wide(&path);
             let dir_w: Option<Vec<u16>> = p
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty())
-                .map(|d| d.as_os_str().encode_wide().chain(std::iter::once(0)).collect());
+                .map(|d| crate::util::to_wide(d));
             let dir_pcwstr = match &dir_w {
                 Some(v) => PCWSTR(v.as_ptr()),
                 None => PCWSTR::null(),
@@ -118,20 +113,12 @@ pub fn reveal_in_explorer(path: String) -> Result<(), String> {
 pub fn show_properties(path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use std::ffi::OsStr;
-        use std::os::windows::ffi::OsStrExt;
         use windows::core::PCWSTR;
         use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW};
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
 
-        let verb: Vec<u16> = OsStr::new("properties")
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let file: Vec<u16> = OsStr::new(&path)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
+        let verb = crate::util::to_wide("properties");
+        let file = crate::util::to_wide(&path);
 
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,

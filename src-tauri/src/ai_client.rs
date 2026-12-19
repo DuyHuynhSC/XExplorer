@@ -1,24 +1,23 @@
-use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::models::{AiConfig, AiFilterSuggestion, AiMessage, AiStreamChunk};
+use crate::util::CancelRegistry;
 
 pub struct AiManager {
-    active_streams: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    active_streams: CancelRegistry,
 }
 
 impl AiManager {
     pub fn new() -> Self {
         Self {
-            active_streams: Mutex::new(HashMap::new()),
+            active_streams: CancelRegistry::new(),
         }
     }
 }
@@ -217,15 +216,6 @@ pub fn build_claude_body(
     body
 }
 
-fn register_cancel_flag(state: &AiManager, request_id: &str) -> Result<Arc<AtomicBool>, String> {
-    let flag = Arc::new(AtomicBool::new(false));
-    let mut map = state.active_streams.lock().map_err(|e| e.to_string())?;
-    if let Some(prev) = map.insert(request_id.to_string(), flag.clone()) {
-        prev.store(true, Ordering::Relaxed);
-    }
-    Ok(flag)
-}
-
 async fn run_stream_completion(
     app: AppHandle,
     cancel_flag: Arc<AtomicBool>,
@@ -287,7 +277,7 @@ async fn run_stream_completion(
         }
     };
 
-    let resp = match req.send().await {
+    let mut resp = match req.send().await {
         Ok(r) => r,
         Err(e) => {
             emit_err(format!("Lỗi kết nối AI server: {}", e));
@@ -310,16 +300,12 @@ async fn run_stream_completion(
         }
     };
 
-    let mut stream = resp.bytes_stream();
     let mut buf = String::new();
 
-    while let Some(chunk_res) = stream.next().await {
+    while let Ok(Some(bytes)) = resp.chunk().await {
         if cancel_flag.load(Ordering::Relaxed) {
             break;
         }
-        let Ok(bytes) = chunk_res else {
-            break;
-        };
         buf.push_str(&String::from_utf8_lossy(&bytes));
 
         while let Some(nl) = buf.find('\n') {
@@ -539,7 +525,7 @@ pub async fn ai_chat_stream(
     if config.model.trim().is_empty() {
         return Err("Chưa cấu hình tên Model trong Cài đặt AI.".to_string());
     }
-    let flag = register_cancel_flag(&state, &request_id)?;
+    let flag = state.active_streams.register(&request_id)?;
     tokio::spawn(async move {
         run_stream_completion(app, flag, request_id, config, messages).await;
     });
@@ -548,11 +534,7 @@ pub async fn ai_chat_stream(
 
 #[tauri::command]
 pub fn ai_cancel_stream(state: State<'_, AiManager>, request_id: String) -> Result<(), String> {
-    let mut map = state.active_streams.lock().map_err(|e| e.to_string())?;
-    if let Some(flag) = map.remove(&request_id) {
-        flag.store(true, Ordering::Relaxed);
-    }
-    Ok(())
+    state.active_streams.cancel(&request_id)
 }
 
 #[tauri::command]
@@ -643,7 +625,7 @@ pub async fn ai_compare_files(
         },
     ];
 
-    let flag = register_cancel_flag(&state, &request_id)?;
+    let flag = state.active_streams.register(&request_id)?;
     tokio::spawn(async move {
         run_stream_completion(app, flag, request_id, config, messages).await;
     });
@@ -696,7 +678,7 @@ pub async fn ai_advise_disk_item(
         },
     ];
 
-    let flag = register_cancel_flag(&state, &request_id)?;
+    let flag = state.active_streams.register(&request_id)?;
     tokio::spawn(async move {
         run_stream_completion(app, flag, request_id, config, messages).await;
     });
