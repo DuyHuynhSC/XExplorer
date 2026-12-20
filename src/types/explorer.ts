@@ -634,3 +634,53 @@ export interface FtpCleanupSummary {
   backup_session_dir: string | null;
   updated_statuses: Array<[string, string, string]>;
 }
+
+export type InstalledAppSource = 'win32' | 'uwp' | 'system_uwp';
+
+export interface InstalledAppEntry {
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  install_date: string;
+  estimated_size_kb: number;
+  install_location: string;
+  uninstall_string: string;
+  quiet_uninstall_string: string;
+  registry_key: string;
+  source: InstalledAppSource | string;
+  package_full_name: string;
+  package_family_name: string;
+  non_removable: boolean;
+  can_uninstall: boolean;
+}
+
+export interface LeftoverItem {
+  id: string;
+  kind: 'folder' | 'file' | 'registry_key' | 'registry_value' | string;
+  path: string;
+  size_bytes: number;
+  confidence: 'high' | 'medium' | string;
+  reason: string;
+  is_selected: boolean;
+}
+
+export interface UninstallProgressEvent {
+  phase: 'list' | 'uninstall' | 'scan' | 'clean' | string;
+  current: number;
+  total: number;
+  current_item: string;
+  message: string;
+  level: 'info' | 'success' | 'warn' | 'error' | string;
+  done: boolean;
+}
+
+export interface DeepCleanSummary {
+  total_selected: number;
+  removed_files: number;
+  removed_registry: number;
+  failed: number;
+  cancelled: boolean;
+  reg_backup_path: string | null;
+  errors: string[];
+}

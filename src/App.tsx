@@ -12,6 +12,7 @@ import { LayoutRenderer } from './components/Layout/LayoutRenderer';
 import { PreviewPanel } from './components/Preview/PreviewPanel';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import { Toolbar } from './components/TitleBar/Toolbar';
+import { AppUninstallerModal } from './components/Uninstaller/AppUninstallerModal';
 import { SystemUpdaterModal } from './components/Updater/SystemUpdaterModal';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { isTauri, tauriApi } from './services/tauriApi';
@@ -31,6 +32,7 @@ export const App: React.FC = () => {
     openDiskAnalyzer,
     openUpdater,
     openFtpManager,
+    openAppUninstaller,
   } = useExplorerStore();
 
   useKeyboardShortcuts();
@@ -69,6 +71,7 @@ export const App: React.FC = () => {
         if (action === 'disk_analyzer') openDiskAnalyzer('C:\\');
         else if (action === 'updater') openUpdater();
         else if (action === 'ftp_manager') openFtpManager();
+        else if (action === 'app_uninstaller') openAppUninstaller();
       })
       .then((fn) => {
         unlistenTray = fn;
@@ -89,7 +92,7 @@ export const App: React.FC = () => {
       if (unlistenTray) unlistenTray();
       if (unlistenCli) unlistenCli();
     };
-  }, [triggerRefresh, setActiveOp, openDiskAnalyzer, openUpdater, openFtpManager]);
+  }, [triggerRefresh, setActiveOp, openDiskAnalyzer, openUpdater, openFtpManager, openAppUninstaller]);
 
   useEffect(() => {
     if (!initialized || !isTauri()) return;
@@ -121,6 +124,7 @@ export const App: React.FC = () => {
       <SystemSettingsModal />
       <FolderDiffModal />
       <FtpManagerModal />
+      <AppUninstallerModal />
       <FileDragOverlay />
       <ToastContainer />
     </div>

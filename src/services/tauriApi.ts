@@ -14,6 +14,7 @@ import type {
   CleanupResult,
   CompareMenuOptions,
   ContextMenuResult,
+  DeepCleanSummary,
   DeepSearchCriteria,
   DiskAnalysisProgress,
   DiskAnalysisReport,
@@ -34,11 +35,14 @@ import type {
   FtpFolderEntry,
   FtpProgressEvent,
   FtpSiteProfile,
+  InstalledAppEntry,
+  LeftoverItem,
   OfficePreview,
   QuickAccessItem,
   SearchBatchPayload,
   SyncDiffItem,
   SyncDiffResult,
+  UninstallProgressEvent,
   WindowsIntegrationStatus,
 } from '../types/explorer';
 
@@ -338,4 +342,30 @@ export const tauriApi = {
 
   onFtpProgress: (cb: (payload: FtpProgressEvent) => void): Promise<UnlistenFn> =>
     listen<FtpProgressEvent>('ftp-progress', (e) => cb(e.payload)),
+
+  listInstalledApps: () => invoke<InstalledAppEntry[]>('list_installed_apps'),
+
+  runAppUninstall: (entry: InstalledAppEntry) =>
+    invoke<string>('run_app_uninstall', { entry }),
+
+  scanAppLeftovers: (entry: InstalledAppEntry) =>
+    invoke<LeftoverItem[]>('scan_app_leftovers', { entry }),
+
+  cleanAppLeftovers: (
+    appName: string,
+    items: LeftoverItem[],
+    permanentDelete: boolean,
+  ) =>
+    invoke<DeepCleanSummary>('clean_app_leftovers', {
+      appName,
+      items,
+      permanentDelete,
+    }),
+
+  cancelUninstallOp: () => invoke<void>('cancel_uninstall_op'),
+
+  onUninstallProgress: (
+    cb: (payload: UninstallProgressEvent) => void,
+  ): Promise<UnlistenFn> =>
+    listen<UninstallProgressEvent>('uninstall-progress', (e) => cb(e.payload)),
 };

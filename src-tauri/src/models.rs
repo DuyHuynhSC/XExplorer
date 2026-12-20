@@ -557,3 +557,57 @@ pub struct FtpCleanupSummary {
     pub backup_session_dir: Option<String>,
     pub updated_statuses: Vec<(String, String, String)>, // (profile_id, full_path, new_status)
 }
+
+// ── App Uninstaller & Deep Clean ───────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledAppEntry {
+    pub id: String,
+    pub name: String,
+    pub publisher: String,
+    pub version: String,
+    pub install_date: String,
+    pub estimated_size_kb: u64,
+    pub install_location: String,
+    pub uninstall_string: String,
+    pub quiet_uninstall_string: String,
+    pub registry_key: String,
+    pub source: String, // "win32" | "uwp" | "system_uwp"
+    pub package_full_name: String,
+    pub package_family_name: String,
+    pub non_removable: bool,
+    pub can_uninstall: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LeftoverItem {
+    pub id: String,
+    pub kind: String, // "folder" | "file" | "registry_key" | "registry_value"
+    pub path: String,
+    pub size_bytes: u64,
+    pub confidence: String, // "high" | "medium"
+    pub reason: String,
+    pub is_selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UninstallProgressEvent {
+    pub phase: String, // "list" | "uninstall" | "scan" | "clean"
+    pub current: usize,
+    pub total: usize,
+    pub current_item: String,
+    pub message: String,
+    pub level: String, // "info" | "success" | "warn" | "error"
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeepCleanSummary {
+    pub total_selected: usize,
+    pub removed_files: usize,
+    pub removed_registry: usize,
+    pub failed: usize,
+    pub cancelled: bool,
+    pub reg_backup_path: Option<String>,
+    pub errors: Vec<String>,
+}

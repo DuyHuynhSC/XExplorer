@@ -1,4 +1,5 @@
 mod ai_client;
+mod app_uninstaller;
 mod archive_ops;
 mod context_menu;
 mod disk_analyzer;
@@ -17,6 +18,7 @@ mod watcher;
 mod win_integration;
 
 use ai_client::AiManager;
+use app_uninstaller::AppUninstallerState;
 use disk_analyzer::DiskAnalyzerManager;
 use folder_diff::FolderDiffManager;
 use fs_ops::FolderSizeManager;
@@ -62,6 +64,7 @@ pub fn run() {
         .manage(FolderDiffManager::new())
         .manage(FolderSizeManager::new())
         .manage(FtpManagerState::new())
+        .manage(AppUninstallerState::new())
         .manage(AiManager::new())
         .manage(GlobalHotkeyManager::new())
         .manage(PendingCliPath::new(initial_cli_dir))
@@ -88,10 +91,17 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
+            let uninstaller_i = MenuItem::with_id(
+                app,
+                "app_uninstaller",
+                "Gỡ cài đặt Ứng dụng",
+                true,
+                None::<&str>,
+            )?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Thoát hoàn toàn", true, None::<&str>)?;
 
-            let menu = Menu::with_items(app, &[&show_i, &disk_i, &updater_i, &ftp_i, &sep, &quit_i])?;
+            let menu = Menu::with_items(app, &[&show_i, &disk_i, &updater_i, &ftp_i, &uninstaller_i, &sep, &quit_i])?;
 
             let mut builder = TrayIconBuilder::new()
                 .menu(&menu)
@@ -110,6 +120,10 @@ pub fn run() {
                     "ftp_manager" => {
                         show_and_focus_main(app);
                         let _ = app.emit("tray-action", "ftp_manager");
+                    }
+                    "app_uninstaller" => {
+                        show_and_focus_main(app);
+                        let _ = app.emit("tray-action", "app_uninstaller");
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -222,6 +236,11 @@ pub fn run() {
             ftp_cleaner::ftp_scan_candidates,
             ftp_cleaner::ftp_execute_cleanup,
             ftp_cleaner::ftp_cancel_op,
+            app_uninstaller::list_installed_apps,
+            app_uninstaller::run_app_uninstall,
+            app_uninstaller::scan_app_leftovers,
+            app_uninstaller::clean_app_leftovers,
+            app_uninstaller::cancel_uninstall_op,
         ])
         .run(tauri::generate_context!())
         .expect("error while running XExplorer");

@@ -15,6 +15,7 @@ import {
   Grid2x2,
   LayoutPanelLeft,
   Moon,
+  PackageX,
   PanelLeft,
   PanelRight,
   Pencil,
@@ -73,6 +74,7 @@ export const Toolbar: React.FC = () => {
     openSystemSettings,
     openFolderDiff,
     openFtpManager,
+    openAppUninstaller,
     applyLayoutPreset,
     layoutTree,
     activePaneId,
@@ -633,6 +635,18 @@ export const Toolbar: React.FC = () => {
               >
                 <DownloadCloud className="w-3.5 h-3.5 text-[var(--accent)]" />
                 <span>Kiểm tra cập nhật App &amp; Driver</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setToolsOpen(false);
+                  openAppUninstaller();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+              >
+                <PackageX className="w-3.5 h-3.5 text-rose-400" />
+                <span>Gỡ cài đặt Ứng dụng (Deep Clean)</span>
               </button>
             </div>
           )}
