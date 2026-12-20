@@ -662,6 +662,15 @@ export interface FtpDownloadSummary {
 
 export type InstalledAppSource = 'win32' | 'uwp' | 'system_uwp';
 
+export type AppView =
+  | 'explorer'
+  | 'folder_diff'
+  | 'ftp'
+  | 'disk_analyzer'
+  | 'updater'
+  | 'uninstaller'
+  | 'settings';
+
 export interface InstalledAppEntry {
   id: string;
   name: string;

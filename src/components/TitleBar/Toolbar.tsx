@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownToLine,
   Bookmark,
   Camera,
   Check,
@@ -8,31 +7,21 @@ import {
   ChevronUp,
   Columns2,
   Copy,
-  DownloadCloud,
   FileEdit,
-  FolderGit2,
   FolderKanban,
   Grid2x2,
   LayoutPanelLeft,
-  Moon,
-  PackageX,
   PanelLeft,
   PanelRight,
   Pencil,
-  PieChart,
   Plus,
   RotateCcw,
   Rows2,
   Save,
-  Server,
-  Settings,
   Square,
-  Sun,
   Trash2,
-  Wrench,
   X,
 } from 'lucide-react';
-import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { LayoutPreset, WorkspaceIconId } from '../../types/explorer';
 import { findPane } from '../../utils/layoutTree';
@@ -64,17 +53,9 @@ export const Toolbar: React.FC = () => {
     setSidebarVisible,
     previewVisible,
     setPreviewVisible,
-    theme,
-    toggleTheme,
     fontScale,
     resetFontScale,
-    openDiskAnalyzer,
-    openUpdater,
     openBatchRename,
-    openSystemSettings,
-    openFolderDiff,
-    openFtpManager,
-    openAppUninstaller,
     applyLayoutPreset,
     layoutTree,
     activePaneId,
@@ -92,7 +73,6 @@ export const Toolbar: React.FC = () => {
   } = useExplorerStore();
 
   const [wsOpen, setWsOpen] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
   const [wsName, setWsName] = useState('');
   const [wsColor, setWsColor] = useState<string>(DEFAULT_WORKSPACE_COLOR);
   const [wsIcon, setWsIcon] = useState<WorkspaceIconId>(DEFAULT_WORKSPACE_ICON);
@@ -101,22 +81,10 @@ export const Toolbar: React.FC = () => {
   const [editWsColor, setEditWsColor] = useState<string>(DEFAULT_WORKSPACE_COLOR);
   const [editWsIcon, setEditWsIcon] = useState<WorkspaceIconId>(DEFAULT_WORKSPACE_ICON);
   const wsPopoverRef = useRef<HTMLDivElement | null>(null);
-  const toolsPopoverRef = useRef<HTMLDivElement | null>(null);
 
   const activePane = findPane(layoutTree, activePaneId);
   const activeTab = activePane?.tabs.find((t) => t.id === activePane.activeTabId);
   const selectedPaths = activeTab?.selectedPaths ?? [];
-
-  useEffect(() => {
-    if (!toolsOpen) return;
-    const onMouseDown = (e: MouseEvent) => {
-      if (toolsPopoverRef.current && !toolsPopoverRef.current.contains(e.target as Node)) {
-        setToolsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
-  }, [toolsOpen]);
 
   useEffect(() => {
     if (!wsOpen) return;
@@ -550,109 +518,19 @@ export const Toolbar: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => openFolderDiff()}
-          title="So sánh Diff nội dung thư mục giữa 2 Panel (Ctrl+Shift+D)"
-          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
+          disabled={selectedPaths.length === 0}
+          onClick={() => openBatchRename(selectedPaths)}
+          title="Đổi tên hàng loạt các mục đang chọn (F2 khi chọn nhiều mục)"
+          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer disabled:cursor-default transition-colors duration-150"
         >
-          <FolderGit2 className="w-3.5 h-3.5 text-sky-400" />
-          <span className="hidden xl:inline">So sánh Thư mục</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={openFtpManager}
-          title="Quản lý & Dọn dẹp FTP / FTPS"
-          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-amber-400 cursor-pointer transition-colors duration-150"
-        >
-          <Server className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">FTP</span>
-        </button>
-
-        <div className="relative" ref={toolsPopoverRef}>
-          <button
-            type="button"
-            onClick={() => setToolsOpen((v) => !v)}
-            title="Công cụ nâng cao (Đổi tên loạt, Phân tích ổ đĩa, Cập nhật)"
-            aria-label="Công cụ"
-            className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border cursor-pointer transition-colors duration-150 ${
-              toolsOpen
-                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-                : 'bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
-            }`}
-          >
-            <Wrench className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span className="hidden md:inline">Công cụ</span>
-            <ChevronDown className="w-3 h-3 opacity-70" />
-          </button>
-
-          {toolsOpen && (
-            <div
-              className="absolute right-0 top-full mt-1 w-64 rounded-lg border shadow-xl z-50 p-1 space-y-0.5 text-xs"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-strong)',
-              }}
-            >
-              <button
-                type="button"
-                disabled={selectedPaths.length === 0}
-                onClick={() => {
-                  setToolsOpen(false);
-                  openBatchRename(selectedPaths);
-                }}
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer disabled:cursor-default"
-              >
-                <span className="flex items-center gap-2">
-                  <FileEdit className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Đổi tên hàng loạt</span>
-                </span>
-                {selectedPaths.length > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-[var(--bg-muted)] text-[10px] font-mono-tabular text-[var(--text-secondary)]">
-                    {selectedPaths.length}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setToolsOpen(false);
-                  openDiskAnalyzer('C:\\');
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
-              >
-                <PieChart className="w-3.5 h-3.5 text-[var(--accent-cta)]" />
-                <span>Phân tích dung lượng ổ đĩa</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setToolsOpen(false);
-                  openUpdater();
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
-              >
-                <DownloadCloud className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>Kiểm tra cập nhật App &amp; Driver</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setToolsOpen(false);
-                  openAppUninstaller();
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
-              >
-                <PackageX className="w-3.5 h-3.5 text-rose-400" />
-                <span>Gỡ cài đặt Ứng dụng (Deep Clean)</span>
-              </button>
-            </div>
+          <FileEdit className="w-3.5 h-3.5 text-amber-400" />
+          <span className="hidden lg:inline">Đổi tên loạt</span>
+          {selectedPaths.length > 0 && (
+            <span className="px-1 rounded bg-[var(--bg-active)] text-[10px] font-mono-tabular">
+              {selectedPaths.length}
+            </span>
           )}
-        </div>
-
-        <div className="w-px h-4 bg-[var(--border-subtle)] mx-0.5 shrink-0" />
+        </button>
 
         <button
           type="button"
@@ -677,38 +555,6 @@ export const Toolbar: React.FC = () => {
             className="px-2 py-1 rounded text-[0.6875rem] font-mono-tabular bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] cursor-pointer transition-colors duration-150"
           >
             {Math.round(fontScale * 100)}%
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={openSystemSettings}
-          title="Cài đặt XExplorer & Hệ thống Windows"
-          aria-label="Cài đặt hệ thống"
-          className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
-        >
-          <Settings className="w-4 h-4" />
-        </button>
-
-        <button
-          type="button"
-          onClick={toggleTheme}
-          title={theme === 'dark' ? 'Chuyển sang Light Mode' : 'Chuyển sang Dark Mode'}
-          aria-label="Toggle Theme"
-          className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
-        >
-          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-        </button>
-
-        {isTauri() && (
-          <button
-            type="button"
-            onClick={() => tauriApi.hideToTray().catch(() => {})}
-            title="Ẩn vào khay hệ thống (System Tray)"
-            aria-label="Hide to System Tray"
-            className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
-          >
-            <ArrowDownToLine className="w-4 h-4" />
           </button>
         )}
       </div>

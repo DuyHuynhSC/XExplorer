@@ -49,7 +49,9 @@ const formatKb = (kb: number): string => {
   return formatBytes(kb * 1024);
 };
 
-export const AppUninstallerModal: React.FC = () => {
+export const AppUninstallerModal: React.FC<{ embedded?: boolean }> = ({
+  embedded = false,
+}) => {
   const { appUninstallerOpen, closeAppUninstaller, pushToast } = useExplorerStore();
 
   const [view, setView] = useState<ViewMode>('apps');
@@ -127,7 +129,7 @@ export const AppUninstallerModal: React.FC = () => {
   }, [logs, logsExpanded]);
 
   useEffect(() => {
-    if (!appUninstallerOpen) return;
+    if (embedded || !appUninstallerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && busyMode === 'idle') {
         if (confirmCleanOpen) setConfirmCleanOpen(false);
@@ -137,7 +139,7 @@ export const AppUninstallerModal: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [appUninstallerOpen, busyMode, confirmCleanOpen, confirmUninstallApp, closeAppUninstaller]);
+  }, [embedded, appUninstallerOpen, busyMode, confirmCleanOpen, confirmUninstallApp, closeAppUninstaller]);
 
   const counts = useMemo(() => {
     let win32 = 0;
@@ -182,7 +184,7 @@ export const AppUninstallerModal: React.FC = () => {
     [selectedLeftovers],
   );
 
-  if (!appUninstallerOpen) return null;
+  if (!embedded && !appUninstallerOpen) return null;
 
   const handleScanLeftovers = async (entry: InstalledAppEntry) => {
     if (!isTauri()) return;
@@ -273,12 +275,22 @@ export const AppUninstallerModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3"
+      className={
+        embedded
+          ? 'h-full w-full flex flex-col bg-[var(--bg-surface)] overflow-hidden'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3'
+      }
       onClick={(e) => {
-        if (e.target === e.currentTarget && busyMode === 'idle') closeAppUninstaller();
+        if (!embedded && e.target === e.currentTarget && busyMode === 'idle') closeAppUninstaller();
       }}
     >
-      <div className="w-full max-w-[1160px] h-[88vh] flex flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden">
+      <div
+        className={
+          embedded
+            ? 'h-full w-full flex flex-col bg-[var(--bg-surface)] overflow-hidden'
+            : 'w-full max-w-[1160px] h-[88vh] flex flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden'
+        }
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
           <div className="flex items-center gap-2.5">
@@ -306,15 +318,17 @@ export const AppUninstallerModal: React.FC = () => {
                 <span>Dừng</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={closeAppUninstaller}
-              disabled={busyMode !== 'idle'}
-              title="Đóng (Esc)"
-              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                onClick={closeAppUninstaller}
+                disabled={busyMode !== 'idle'}
+                title="Đóng (Esc)"
+                className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 

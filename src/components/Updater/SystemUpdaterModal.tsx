@@ -24,7 +24,9 @@ import { formatBytes } from '../../utils/format';
 
 type UpdaterTab = 'apps' | 'drivers';
 
-export const SystemUpdaterModal: React.FC = () => {
+export const SystemUpdaterModal: React.FC<{ embedded?: boolean }> = ({
+  embedded = false,
+}) => {
   const { updaterOpen, closeUpdater, pushToast } = useExplorerStore();
 
   const [activeTab, setActiveTab] = useState<UpdaterTab>('apps');
@@ -163,16 +165,30 @@ export const SystemUpdaterModal: React.FC = () => {
     });
   }, [driverReport, driverQuery, driverClassFilter]);
 
-  if (!updaterOpen) return null;
+  if (!embedded && !updaterOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4">
+    <div
+      className={
+        embedded
+          ? 'h-full w-full flex flex-col bg-[var(--bg-surface)] overflow-hidden'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4'
+      }
+    >
       <div
-        className="w-[92vw] max-w-5xl h-[85vh] rounded-xl border shadow-2xl flex flex-col overflow-hidden"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-strong)',
-        }}
+        className={
+          embedded
+            ? 'h-full w-full flex flex-col overflow-hidden'
+            : 'w-[92vw] max-w-5xl h-[85vh] rounded-xl border shadow-2xl flex flex-col overflow-hidden'
+        }
+        style={
+          embedded
+            ? undefined
+            : {
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+              }
+        }
       >
         {/* Header */}
         <div
@@ -191,14 +207,16 @@ export const SystemUpdaterModal: React.FC = () => {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={closeUpdater}
-            aria-label="Đóng"
-            className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={closeUpdater}
+              aria-label="Đóng"
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {/* Tabs */}

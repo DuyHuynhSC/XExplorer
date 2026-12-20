@@ -135,7 +135,9 @@ const IndeterminateCheckbox: React.FC<{
   );
 };
 
-export const FolderDiffModal: React.FC = () => {
+export const FolderDiffModal: React.FC<{ embedded?: boolean }> = ({
+  embedded = false,
+}) => {
   const {
     folderDiffOpen,
     folderDiffLeft,
@@ -225,7 +227,7 @@ export const FolderDiffModal: React.FC = () => {
   }) => Promise<void>) | null>(null);
 
   useEffect(() => {
-    if (!folderDiffOpen) return;
+    if (embedded || !folderDiffOpen) return;
     setLeftDir(folderDiffLeft);
     setRightDir(folderDiffRight);
     setScanning(false);
@@ -390,7 +392,7 @@ export const FolderDiffModal: React.FC = () => {
   }, [folderDiffOpen, handleCloseModal]);
 
   useEffect(() => {
-    if (!folderDiffOpen) return;
+    if (embedded || !folderDiffOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (pairingSource) {
@@ -530,7 +532,7 @@ export const FolderDiffModal: React.FC = () => {
     pushToast,
   ]);
 
-  if (!folderDiffOpen) return null;
+  if (!embedded && !folderDiffOpen) return null;
 
   const pickDirectory = async (side: 'left' | 'right') => {
     if (!isTauri()) return;
@@ -1019,22 +1021,34 @@ export const FolderDiffModal: React.FC = () => {
   return (
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget) handleCloseModal();
+        if (!embedded && e.target === e.currentTarget) handleCloseModal();
       }}
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] ${
-        isMaximized ? 'p-0' : 'p-3'
-      }`}
+      className={
+        embedded
+          ? 'h-full w-full flex flex-col bg-[var(--bg-surface)] overflow-hidden'
+          : `fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] ${
+              isMaximized ? 'p-0' : 'p-3'
+            }`
+      }
     >
       <div
-        className={`flex flex-col overflow-hidden shadow-2xl ${
-          isMaximized
-            ? 'w-screen h-screen max-w-none rounded-none border-0'
-            : 'w-[96vw] max-w-[1600px] h-[92vh] rounded-xl border'
-        }`}
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-strong)',
-        }}
+        className={
+          embedded
+            ? 'h-full w-full flex flex-col overflow-hidden'
+            : `flex flex-col overflow-hidden shadow-2xl ${
+                isMaximized
+                  ? 'w-screen h-screen max-w-none rounded-none border-0'
+                  : 'w-[96vw] max-w-[1600px] h-[92vh] rounded-xl border'
+              }`
+        }
+        style={
+          embedded
+            ? undefined
+            : {
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+              }
+        }
       >
         {/* Modal Header */}
         <div
@@ -1238,15 +1252,17 @@ export const FolderDiffModal: React.FC = () => {
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={handleCloseModal}
-              title="Đóng và trở về màn hình chính (Esc)"
-              aria-label="Đóng So sánh Thư mục"
-              className="p-1.5 rounded hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-400 cursor-pointer transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                onClick={handleCloseModal}
+                title="Đóng và trở về màn hình chính (Esc)"
+                aria-label="Đóng So sánh Thư mục"
+                className="p-1.5 rounded hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-400 cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 

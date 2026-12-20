@@ -25,7 +25,9 @@ const HOTKEY_PRESETS = ['Ctrl+Alt+E', 'Alt+Space', 'Ctrl+Shift+E', 'Ctrl+Alt+X']
 
 type SettingsTab = 'display_ai' | 'windows';
 
-export const SystemSettingsModal: React.FC = () => {
+export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
+  embedded = false,
+}) => {
   const {
     systemSettingsOpen,
     closeSystemSettings,
@@ -68,7 +70,7 @@ export const SystemSettingsModal: React.FC = () => {
   }, [systemSettingsOpen, refreshStatus]);
 
   useEffect(() => {
-    if (!systemSettingsOpen) return;
+    if (embedded || !systemSettingsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         closeSystemSettings();
@@ -76,9 +78,9 @@ export const SystemSettingsModal: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [systemSettingsOpen, closeSystemSettings]);
+  }, [embedded, systemSettingsOpen, closeSystemSettings]);
 
-  if (!systemSettingsOpen) return null;
+  if (!embedded && !systemSettingsOpen) return null;
 
   const handleToggleAutostart = async () => {
     if (!status || busy || !isTauri()) return;
@@ -142,17 +144,29 @@ export const SystemSettingsModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
+      className={
+        embedded
+          ? 'h-full w-full flex flex-col bg-[var(--bg-surface)] overflow-hidden'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4'
+      }
       onClick={(e) => {
-        if (e.target === e.currentTarget) closeSystemSettings();
+        if (!embedded && e.target === e.currentTarget) closeSystemSettings();
       }}
     >
       <div
-        className="w-[92vw] max-w-xl rounded-xl border shadow-2xl flex flex-col overflow-hidden"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-strong)',
-        }}
+        className={
+          embedded
+            ? 'h-full w-full flex flex-col overflow-hidden'
+            : 'w-[92vw] max-w-xl rounded-xl border shadow-2xl flex flex-col overflow-hidden'
+        }
+        style={
+          embedded
+            ? undefined
+            : {
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+              }
+        }
       >
         {/* Header */}
         <div
@@ -170,14 +184,16 @@ export const SystemSettingsModal: React.FC = () => {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={closeSystemSettings}
-            title="Đóng (Esc)"
-            className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={closeSystemSettings}
+              title="Đóng (Esc)"
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {/* Tab Switcher */}
@@ -209,7 +225,14 @@ export const SystemSettingsModal: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div className="p-4 space-y-3 text-xs">
+        <div
+          className={
+            embedded
+              ? 'flex-1 min-h-0 overflow-y-auto p-6 text-xs'
+              : 'p-4 space-y-3 text-xs'
+          }
+        >
+          <div className={embedded ? 'max-w-3xl mx-auto space-y-3' : 'space-y-3'}>
           {activeTab === 'display_ai' && (
             <>
               {/* Hidden Files */}
@@ -496,6 +519,7 @@ export const SystemSettingsModal: React.FC = () => {
               )}
             </>
           )}
+          </div>
         </div>
       </div>
     </div>

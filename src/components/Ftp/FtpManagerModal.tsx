@@ -74,7 +74,9 @@ const createBlankProfile = (index = 1): FtpSiteProfile => ({
   local_backup_path: '',
 });
 
-export const FtpManagerModal: React.FC = () => {
+export const FtpManagerModal: React.FC<{ embedded?: boolean }> = ({
+  embedded = false,
+}) => {
   const {
     ftpManagerOpen,
     closeFtpManager,
@@ -190,7 +192,7 @@ export const FtpManagerModal: React.FC = () => {
   }, [logs, logsExpanded]);
 
   useEffect(() => {
-    if (!ftpManagerOpen) return;
+    if (embedded || !ftpManagerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && busyMode === 'idle') {
         if (confirmDeleteOpen) setConfirmDeleteOpen(false);
@@ -199,7 +201,7 @@ export const FtpManagerModal: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [ftpManagerOpen, busyMode, confirmDeleteOpen, closeFtpManager]);
+  }, [embedded, ftpManagerOpen, busyMode, confirmDeleteOpen, closeFtpManager]);
 
   const editingProfile = useMemo(
     () => profiles.find((p) => p.id === editingProfileId) ?? null,
@@ -248,7 +250,7 @@ export const FtpManagerModal: React.FC = () => {
     );
   }, [browseEntries, browseSearch]);
 
-  if (!ftpManagerOpen) return null;
+  if (!embedded && !ftpManagerOpen) return null;
 
   const updateEditingProfile = (patch: Partial<FtpSiteProfile>) => {
     if (!editingProfile) return;
@@ -696,12 +698,22 @@ export const FtpManagerModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3"
+      className={
+        embedded
+          ? 'h-full w-full flex flex-col bg-[var(--bg-surface)] overflow-hidden'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3'
+      }
       onClick={(e) => {
-        if (e.target === e.currentTarget && busyMode === 'idle') closeFtpManager();
+        if (!embedded && e.target === e.currentTarget && busyMode === 'idle') closeFtpManager();
       }}
     >
-      <div className="w-full max-w-[1180px] h-[88vh] flex flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden">
+      <div
+        className={
+          embedded
+            ? 'h-full w-full flex flex-col bg-[var(--bg-surface)] overflow-hidden'
+            : 'w-full max-w-[1180px] h-[88vh] flex flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden'
+        }
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
           <div className="flex items-center gap-2.5">
@@ -727,15 +739,17 @@ export const FtpManagerModal: React.FC = () => {
               <Upload className="w-3.5 h-3.5 text-sky-400" />
               <span>Import config.json</span>
             </button>
-            <button
-              type="button"
-              onClick={closeFtpManager}
-              disabled={busyMode !== 'idle'}
-              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-              title="Đóng (Esc)"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                onClick={closeFtpManager}
+                disabled={busyMode !== 'idle'}
+                className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                title="Đóng (Esc)"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 

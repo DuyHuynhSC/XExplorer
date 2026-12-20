@@ -9,6 +9,7 @@ import { FolderDiffModal } from './components/Diff/FolderDiffModal';
 import { DiskAnalyzerModal } from './components/DiskAnalyzer/DiskAnalyzerModal';
 import { FtpManagerModal } from './components/Ftp/FtpManagerModal';
 import { LayoutRenderer } from './components/Layout/LayoutRenderer';
+import { NavRail } from './components/NavRail/NavRail';
 import { PreviewPanel } from './components/Preview/PreviewPanel';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import { Toolbar } from './components/TitleBar/Toolbar';
@@ -25,6 +26,8 @@ export const App: React.FC = () => {
     initialized,
     sidebarVisible,
     previewVisible,
+    activeView,
+    visitedViews,
     initialize,
     openTab,
     triggerRefresh,
@@ -107,24 +110,106 @@ export const App: React.FC = () => {
   }, [initialized, activePaneId, openTab]);
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden">
-      <Toolbar />
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {sidebarVisible && <Sidebar />}
-        <main className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
-          <LayoutRenderer node={layoutTree} />
-        </main>
-        {previewVisible && <PreviewPanel />}
+    <div className="h-screen w-screen flex overflow-hidden">
+      <NavRail />
+
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        {/* Explorer View (keep-alive) */}
+        <div
+          className={
+            activeView === 'explorer'
+              ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+              : 'hidden'
+          }
+        >
+          <Toolbar />
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {sidebarVisible && <Sidebar />}
+            <main className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
+              <LayoutRenderer node={layoutTree} />
+            </main>
+            {previewVisible && <PreviewPanel />}
+          </div>
+        </div>
+
+        {/* Embedded Full-Screen Tool Views (lazy-mounted & keep-alive) */}
+        {visitedViews.includes('folder_diff') && (
+          <div
+            className={
+              activeView === 'folder_diff'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <FolderDiffModal embedded />
+          </div>
+        )}
+
+        {visitedViews.includes('ftp') && (
+          <div
+            className={
+              activeView === 'ftp'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <FtpManagerModal embedded />
+          </div>
+        )}
+
+        {visitedViews.includes('disk_analyzer') && (
+          <div
+            className={
+              activeView === 'disk_analyzer'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <DiskAnalyzerModal embedded />
+          </div>
+        )}
+
+        {visitedViews.includes('updater') && (
+          <div
+            className={
+              activeView === 'updater'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <SystemUpdaterModal embedded />
+          </div>
+        )}
+
+        {visitedViews.includes('uninstaller') && (
+          <div
+            className={
+              activeView === 'uninstaller'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <AppUninstallerModal embedded />
+          </div>
+        )}
+
+        {visitedViews.includes('settings') && (
+          <div
+            className={
+              activeView === 'settings'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <SystemSettingsModal embedded />
+          </div>
+        )}
       </div>
-      <DiskAnalyzerModal />
-      <SystemUpdaterModal />
+
+      {/* Floating Dialog Overlays */}
       <AiSettingsModal />
       <AiDiffModal />
       <BatchRenameModal />
-      <SystemSettingsModal />
-      <FolderDiffModal />
-      <FtpManagerModal />
-      <AppUninstallerModal />
       <FileDragOverlay />
       <ToastContainer />
     </div>

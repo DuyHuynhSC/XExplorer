@@ -53,7 +53,9 @@ const CATEGORY_COLORS: Record<string, string> = {
   other: '#64748B',
 };
 
-export const DiskAnalyzerModal: React.FC = () => {
+export const DiskAnalyzerModal: React.FC<{ embedded?: boolean }> = ({
+  embedded = false,
+}) => {
   const {
     diskAnalyzerOpen,
     diskAnalyzerPath,
@@ -438,16 +440,30 @@ export const DiskAnalyzerModal: React.FC = () => {
     }
   };
 
-  if (!diskAnalyzerOpen) return null;
+  if (!embedded && !diskAnalyzerOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4">
+    <div
+      className={
+        embedded
+          ? 'h-full w-full flex flex-col bg-[var(--bg-surface)] overflow-hidden'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4'
+      }
+    >
       <div
-        className="w-[92vw] max-w-5xl h-[86vh] rounded-xl border shadow-2xl flex flex-col overflow-hidden"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-strong)',
-        }}
+        className={
+          embedded
+            ? 'h-full w-full flex flex-col overflow-hidden'
+            : 'w-[92vw] max-w-5xl h-[86vh] rounded-xl border shadow-2xl flex flex-col overflow-hidden'
+        }
+        style={
+          embedded
+            ? undefined
+            : {
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+              }
+        }
       >
         {/* Header */}
         <div
@@ -509,14 +525,16 @@ export const DiskAnalyzerModal: React.FC = () => {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={handleCloseModal}
-              aria-label="Đóng"
-              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                onClick={handleCloseModal}
+                aria-label="Đóng"
+                className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 

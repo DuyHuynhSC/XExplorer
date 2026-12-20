@@ -3,6 +3,7 @@ import { tauriApi, isTauri } from '../services/tauriApi';
 import type {
   AiConfig,
   AiProfile,
+  AppView,
   ClipboardState,
   ColumnWidths,
   FileOpProgress,
@@ -184,6 +185,9 @@ interface ExplorerStore {
   ftpManagerOpen: boolean;
   appUninstallerOpen: boolean;
   folderDiffOpen: boolean;
+  activeView: AppView;
+  visitedViews: AppView[];
+  navRailExpanded: boolean;
   folderDiffLeft: string;
   folderDiffRight: string;
   folderDiffAutoRun: boolean;
@@ -297,6 +301,8 @@ interface ExplorerStore {
   closeSystemSettings: () => void;
   openFolderDiff: (left?: string, right?: string, options?: { autoRun?: boolean }) => void;
   closeFolderDiff: () => void;
+  setActiveView: (view: AppView) => void;
+  toggleNavRailExpanded: () => void;
   setFolderComparePendingLeft: (path: string | null) => void;
   setTabSelectedDir: (tabId: string, dirPath: string | null) => void;
   saveFolderDiffHistory: (
@@ -406,6 +412,9 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     ftpManagerOpen: false,
     appUninstallerOpen: false,
     folderDiffOpen: false,
+    activeView: 'explorer',
+    visitedViews: ['explorer'],
+    navRailExpanded: false,
     folderDiffLeft: '',
     folderDiffRight: '',
     folderDiffAutoRun: false,
@@ -1369,19 +1378,35 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
       set((s) => ({
         diskAnalyzerOpen: true,
         diskAnalyzerPath: path || s.diskAnalyzerPath,
+        activeView: 'disk_analyzer',
+        visitedViews: s.visitedViews.includes('disk_analyzer')
+          ? s.visitedViews
+          : [...s.visitedViews, 'disk_analyzer'],
       }));
     },
 
     closeDiskAnalyzer: () => {
-      set({ diskAnalyzerOpen: false });
+      set((s) => ({
+        diskAnalyzerOpen: false,
+        activeView: s.activeView === 'disk_analyzer' ? 'explorer' : s.activeView,
+      }));
     },
 
     openUpdater: () => {
-      set({ updaterOpen: true });
+      set((s) => ({
+        updaterOpen: true,
+        activeView: 'updater',
+        visitedViews: s.visitedViews.includes('updater')
+          ? s.visitedViews
+          : [...s.visitedViews, 'updater'],
+      }));
     },
 
     closeUpdater: () => {
-      set({ updaterOpen: false });
+      set((s) => ({
+        updaterOpen: false,
+        activeView: s.activeView === 'updater' ? 'explorer' : s.activeView,
+      }));
     },
 
     setAiConfig: (partial) => {
@@ -1472,11 +1497,20 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     },
 
     openSystemSettings: () => {
-      set({ systemSettingsOpen: true });
+      set((s) => ({
+        systemSettingsOpen: true,
+        activeView: 'settings',
+        visitedViews: s.visitedViews.includes('settings')
+          ? s.visitedViews
+          : [...s.visitedViews, 'settings'],
+      }));
     },
 
     closeSystemSettings: () => {
-      set({ systemSettingsOpen: false });
+      set((s) => ({
+        systemSettingsOpen: false,
+        activeView: s.activeView === 'settings' ? 'explorer' : s.activeView,
+      }));
     },
 
     openFolderDiff: (left, right, options) => {
@@ -1490,28 +1524,80 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
           folderDiffAutoRun: Boolean(options?.autoRun),
           folderDiffRunNonce: s.folderDiffRunNonce + 1,
           folderDiffOpen: true,
+          activeView: 'folder_diff',
+          visitedViews: s.visitedViews.includes('folder_diff')
+            ? s.visitedViews
+            : [...s.visitedViews, 'folder_diff'],
         };
       });
     },
 
     closeFolderDiff: () => {
-      set({ folderDiffOpen: false, folderDiffAutoRun: false });
+      set((s) => ({
+        folderDiffOpen: false,
+        folderDiffAutoRun: false,
+        activeView: s.activeView === 'folder_diff' ? 'explorer' : s.activeView,
+      }));
     },
 
     openFtpManager: () => {
-      set({ ftpManagerOpen: true });
+      set((s) => ({
+        ftpManagerOpen: true,
+        activeView: 'ftp',
+        visitedViews: s.visitedViews.includes('ftp')
+          ? s.visitedViews
+          : [...s.visitedViews, 'ftp'],
+      }));
     },
 
     closeFtpManager: () => {
-      set({ ftpManagerOpen: false });
+      set((s) => ({
+        ftpManagerOpen: false,
+        activeView: s.activeView === 'ftp' ? 'explorer' : s.activeView,
+      }));
     },
 
     openAppUninstaller: () => {
-      set({ appUninstallerOpen: true });
+      set((s) => ({
+        appUninstallerOpen: true,
+        activeView: 'uninstaller',
+        visitedViews: s.visitedViews.includes('uninstaller')
+          ? s.visitedViews
+          : [...s.visitedViews, 'uninstaller'],
+      }));
     },
 
     closeAppUninstaller: () => {
-      set({ appUninstallerOpen: false });
+      set((s) => ({
+        appUninstallerOpen: false,
+        activeView: s.activeView === 'uninstaller' ? 'explorer' : s.activeView,
+      }));
+    },
+
+    setActiveView: (view) => {
+      if (view === 'folder_diff') {
+        const s = get();
+        if (!s.folderDiffLeft && !s.folderDiffRight) {
+          s.openFolderDiff();
+          return;
+        }
+      }
+      set((s) => ({
+        activeView: view,
+        visitedViews: s.visitedViews.includes(view)
+          ? s.visitedViews
+          : [...s.visitedViews, view],
+        ...(view === 'ftp' ? { ftpManagerOpen: true } : {}),
+        ...(view === 'disk_analyzer' ? { diskAnalyzerOpen: true } : {}),
+        ...(view === 'updater' ? { updaterOpen: true } : {}),
+        ...(view === 'uninstaller' ? { appUninstallerOpen: true } : {}),
+        ...(view === 'settings' ? { systemSettingsOpen: true } : {}),
+        ...(view === 'folder_diff' ? { folderDiffOpen: true } : {}),
+      }));
+    },
+
+    toggleNavRailExpanded: () => {
+      set((s) => ({ navRailExpanded: !s.navRailExpanded }));
     },
 
     setFolderComparePendingLeft: (path) => {
