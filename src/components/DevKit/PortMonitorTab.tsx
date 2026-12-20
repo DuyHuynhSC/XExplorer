@@ -65,13 +65,13 @@ export const PortMonitorTab: React.FC = () => {
   const handleKill = async (entry: PortEntry, killTree: boolean) => {
     if (entry.is_protected) return;
     const actionLabel = killTree ? 'Kill Process Tree (/T)' : 'Kill Process';
-    if (
-      !window.confirm(
-        `Xác nhận ${actionLabel}:\n• App: ${entry.process_name} (PID ${entry.pid})\n• Port: ${entry.protocol} :${entry.local_port}`,
-      )
-    ) {
-      return;
-    }
+    const ok = await useExplorerStore.getState().confirmAction({
+      title: `Xác nhận ${actionLabel}`,
+      message: `• App: ${entry.process_name} (PID ${entry.pid})\n• Port: ${entry.protocol} :${entry.local_port}`,
+      confirmLabel: killTree ? 'Kill Tree' : 'Kill Process',
+      variant: 'danger',
+    });
+    if (!ok) return;
 
     setKillingPid(entry.pid);
     try {

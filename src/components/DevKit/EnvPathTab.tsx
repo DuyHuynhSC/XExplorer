@@ -368,13 +368,13 @@ export const EnvPathTab: React.FC = () => {
   };
 
   const handleRestoreBackup = async (b: BackupFileInfo) => {
-    if (
-      !window.confirm(
-        `Khôi phục biến môi trường từ bản backup "${b.name}"?\nBản hiện tại vẫn sẽ được tự động backup trước khi ghi đè.`,
-      )
-    ) {
-      return;
-    }
+    const ok = await useExplorerStore.getState().confirmAction({
+      title: 'Khôi phục biến môi trường',
+      message: `Khôi phục biến môi trường từ bản backup "${b.name}"?\nBản hiện tại vẫn sẽ được tự động backup trước khi ghi đè.`,
+      confirmLabel: 'Khôi phục',
+      variant: 'warning',
+    });
+    if (!ok) return;
     setRestoring(true);
     try {
       const res = await tauriApi.devkitRestoreEnvBackup(b.path);

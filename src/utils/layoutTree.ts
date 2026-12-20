@@ -269,3 +269,40 @@ export function moveTabBetweenPanes(
 
   return nextTree;
 }
+
+export function detectLayoutPreset(node: LayoutNode): LayoutPreset | null {
+  if (node.type === 'pane') return 'single';
+  if (
+    node.type === 'split' &&
+    node.first.type === 'pane' &&
+    node.second.type === 'pane'
+  ) {
+    return node.direction === 'vertical' ? 'dual-v' : 'dual-h';
+  }
+  if (
+    node.type === 'split' &&
+    node.direction === 'vertical' &&
+    node.first.type === 'pane' &&
+    node.second.type === 'split' &&
+    node.second.direction === 'horizontal' &&
+    node.second.first.type === 'pane' &&
+    node.second.second.type === 'pane'
+  ) {
+    return 'triple';
+  }
+  if (
+    node.type === 'split' &&
+    node.direction === 'vertical' &&
+    node.first.type === 'split' &&
+    node.first.direction === 'horizontal' &&
+    node.first.first.type === 'pane' &&
+    node.first.second.type === 'pane' &&
+    node.second.type === 'split' &&
+    node.second.direction === 'horizontal' &&
+    node.second.first.type === 'pane' &&
+    node.second.second.type === 'pane'
+  ) {
+    return 'quad';
+  }
+  return null;
+}

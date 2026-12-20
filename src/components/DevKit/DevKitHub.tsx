@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   FileCode,
   Globe,
@@ -8,12 +8,11 @@ import {
   X,
 } from 'lucide-react';
 import { useExplorerStore } from '../../store/useExplorerStore';
+import type { DevKitTabId } from '../../types/explorer';
 import { DevUtilitiesTab } from './DevUtilitiesTab';
 import { EnvPathTab } from './EnvPathTab';
 import { HostsEditorTab } from './HostsEditorTab';
 import { PortMonitorTab } from './PortMonitorTab';
-
-type DevKitTabId = 'env' | 'ports' | 'hosts' | 'utils';
 
 interface DevKitHubProps {
   embedded?: boolean;
@@ -49,8 +48,8 @@ const TABS: Array<{
 export const DevKitHub: React.FC<DevKitHubProps> = ({ embedded = false }) => {
   const devKitOpen = useExplorerStore((s) => s.devKitOpen);
   const closeDevKit = useExplorerStore((s) => s.closeDevKit);
-
-  const [activeTab, setActiveTab] = useState<DevKitTabId>('env');
+  const activeTab = useExplorerStore((s) => s.devKitActiveTab);
+  const setActiveTab = useExplorerStore((s) => s.setDevKitActiveTab);
 
   if (!embedded && !devKitOpen) return null;
 

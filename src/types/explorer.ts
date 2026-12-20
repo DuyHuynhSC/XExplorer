@@ -240,9 +240,19 @@ export type ContextMenuResult =
 
 export interface ToastItem {
   id: string;
-  kind: 'info' | 'success' | 'error';
+  kind: 'info' | 'success' | 'warn' | 'error';
   message: string;
 }
+
+export interface ConfirmDialogOptions {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  variant?: 'danger' | 'warning' | 'info';
+}
+
+export type DevKitTabId = 'env' | 'ports' | 'hosts' | 'utils';
 
 export interface CleanupItem {
   path: string;

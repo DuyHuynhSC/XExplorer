@@ -1,7 +1,19 @@
 import { useEffect } from 'react';
 import { isTauri, tauriApi } from '../services/tauriApi';
 import { useExplorerStore } from '../store/useExplorerStore';
+import type { AppView } from '../types/explorer';
 import { findPane } from '../utils/layoutTree';
+
+const VIEW_BY_DIGIT: Record<string, AppView> = {
+  '1': 'explorer',
+  '2': 'folder_diff',
+  '3': 'ftp',
+  '4': 'disk_analyzer',
+  '5': 'updater',
+  '6': 'uninstaller',
+  '7': 'devkit',
+  '8': 'settings',
+};
 
 function isTypingInInput(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -19,7 +31,18 @@ export function useKeyboardShortcuts() {
 
       // Ctrl shortcuts work globally
       if (e.ctrlKey && !e.altKey) {
-        switch (e.key.toLowerCase()) {
+        const keyLower = e.key.toLowerCase();
+        if (keyLower === 'k') {
+          e.preventDefault();
+          store.toggleCommandPalette();
+          return;
+        }
+        if (!e.shiftKey && VIEW_BY_DIGIT[e.key]) {
+          e.preventDefault();
+          store.setActiveView(VIEW_BY_DIGIT[e.key]);
+          return;
+        }
+        switch (keyLower) {
           case 't':
             if (pane) {
               e.preventDefault();
@@ -164,9 +187,12 @@ export function useKeyboardShortcuts() {
         e.preventDefault();
         try {
           if (e.shiftKey) {
-            const ok = window.confirm(
-              `Xóa vĩnh viễn ${tab.selectedPaths.length} mục đã chọn?`,
-            );
+            const ok = await store.confirmAction({
+              title: 'Xóa vĩnh viễn',
+              message: `Xóa vĩnh viễn ${tab.selectedPaths.length} mục đã chọn?\nThao tác này không thể hoàn tác qua Recycle Bin.`,
+              confirmLabel: 'Xóa vĩnh viễn',
+              variant: 'danger',
+            });
             if (!ok) return;
             await tauriApi.deletePermanent(tab.selectedPaths);
           } else {

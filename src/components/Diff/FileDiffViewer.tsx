@@ -626,9 +626,12 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     if (!src) return;
 
     const dirLabel = direction === 'left_to_right' ? 'Trái → Phải' : 'Phải → Trái';
-    const ok = window.confirm(
-      `Bạn chắc chắn muốn ghi đè toàn bộ tệp "${displayLabel}" theo chiều ${dirLabel}?`,
-    );
+    const ok = await useExplorerStore.getState().confirmAction({
+      title: 'Ghi đè toàn bộ tệp',
+      message: `Bạn chắc chắn muốn ghi đè toàn bộ tệp "${displayLabel}" theo chiều ${dirLabel}?`,
+      confirmLabel: 'Ghi đè',
+      variant: 'warning',
+    });
     if (!ok) return;
 
     setSaving(true);
@@ -653,12 +656,15 @@ export const FileDiffViewer: React.FC<FileDiffViewerProps> = ({
     }
   };
 
-  const handleReload = () => {
+  const handleReload = async () => {
     if (!entry) return;
     if (isDirty) {
-      const ok = window.confirm(
-        'Tệp đang có thay đổi chưa lưu. Reload sẽ hủy các thay đổi nháp hiện tại. Tiếp tục?',
-      );
+      const ok = await useExplorerStore.getState().confirmAction({
+        title: 'Hủy thay đổi chưa lưu',
+        message: 'Tệp đang có thay đổi chưa lưu. Reload sẽ hủy các thay đổi nháp hiện tại. Tiếp tục?',
+        confirmLabel: 'Reload',
+        variant: 'warning',
+      });
       if (!ok) return;
     }
     setReloadTick((t) => t + 1);

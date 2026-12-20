@@ -18,13 +18,14 @@ import {
   RotateCcw,
   Rows2,
   Save,
+  Search,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { LayoutPreset, WorkspaceIconId } from '../../types/explorer';
-import { findPane } from '../../utils/layoutTree';
+import { detectLayoutPreset, findPane } from '../../utils/layoutTree';
 import {
   DEFAULT_WORKSPACE_COLOR,
   DEFAULT_WORKSPACE_ICON,
@@ -51,6 +52,8 @@ export const Toolbar: React.FC = () => {
   const {
     sidebarVisible,
     setSidebarVisible,
+    navRailExpanded,
+    setCommandPaletteOpen,
     previewVisible,
     setPreviewVisible,
     fontScale,
@@ -103,6 +106,7 @@ export const Toolbar: React.FC = () => {
     () => (activeWs ? isWorkspaceDirty(activeWs, layoutTree, activePaneId) : false),
     [activeWs, layoutTree, activePaneId],
   );
+  const activePreset = useMemo(() => detectLayoutPreset(layoutTree), [layoutTree]);
 
   const handleSaveWs = (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,32 +158,54 @@ export const Toolbar: React.FC = () => {
           <PanelLeft className="w-4 h-4" />
         </button>
 
-        <div className="flex items-center gap-1.5 pr-2 border-r border-[var(--border-subtle)]">
-          <FolderKanban className="w-4 h-4 text-[var(--accent)]" />
-          <span className="font-semibold text-[13px] tracking-tight text-[var(--text-primary)]">
-            XExplorer
-          </span>
-        </div>
+        {!navRailExpanded && (
+          <div className="flex items-center gap-1.5 pr-2 border-r border-[var(--border-subtle)]">
+            <FolderKanban className="w-4 h-4 text-[var(--accent)]" />
+            <span className="font-semibold text-[13px] tracking-tight text-[var(--text-primary)]">
+              XExplorer
+            </span>
+          </div>
+        )}
 
         {/* Layout Presets */}
         <div className="flex items-center gap-0.5 bg-[var(--bg-muted)] p-0.5 rounded-md border border-[var(--border-subtle)]">
-          {PRESET_OPTIONS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => applyLayoutPreset(p.id)}
-              title={p.label}
-              aria-label={p.label}
-              className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors duration-150"
-            >
-              {p.icon}
-            </button>
-          ))}
+          {PRESET_OPTIONS.map((p) => {
+            const isActive = activePreset === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => applyLayoutPreset(p.id)}
+                title={p.label}
+                aria-label={p.label}
+                className={`p-1.5 rounded cursor-pointer transition-colors duration-150 ${
+                  isActive
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {p.icon}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Right: Workspaces, Preview & Theme */}
+      {/* Right: Quick Command Palette, Workspaces, Preview */}
       <div className="flex items-center gap-1.5 relative">
+        <button
+          type="button"
+          onClick={() => setCommandPaletteOpen(true)}
+          title="Tìm nhanh công cụ, tab, workspace (Ctrl+K)"
+          aria-label="Mở Command Palette"
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
+        >
+          <Search className="w-3.5 h-3.5 text-[var(--accent)]" />
+          <span className="hidden md:inline">Tìm nhanh</span>
+          <kbd className="hidden sm:inline px-1 py-0.2 rounded text-[10px] font-mono bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
+            Ctrl+K
+          </kbd>
+        </button>
         {activeWs && (
           <button
             type="button"

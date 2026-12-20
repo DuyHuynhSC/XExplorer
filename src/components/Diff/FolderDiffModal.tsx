@@ -340,11 +340,14 @@ export const FolderDiffModal: React.FC<{ embedded?: boolean }> = ({
     });
   }, []);
 
-  const handleCloseModal = useCallback(() => {
+  const handleCloseModal = useCallback(async () => {
     if (dirtyTabs.size > 0) {
-      const ok = window.confirm(
-        `Có ${dirtyTabs.size} tab tệp đang có thay đổi chưa lưu. Bạn chắc chắn muốn đóng và hủy các thay đổi?`,
-      );
+      const ok = await useExplorerStore.getState().confirmAction({
+        title: 'Đóng trình so sánh',
+        message: `Có ${dirtyTabs.size} tab tệp đang có thay đổi chưa lưu. Bạn chắc chắn muốn đóng và hủy các thay đổi?`,
+        confirmLabel: 'Đóng & Hủy thay đổi',
+        variant: 'warning',
+      });
       if (!ok) return;
     }
     if (scanning) {
@@ -736,11 +739,14 @@ export const FolderDiffModal: React.FC<{ embedded?: boolean }> = ({
     setActiveTab(relPath);
   };
 
-  const closeFileDiffTab = (relPath: string) => {
+  const closeFileDiffTab = async (relPath: string) => {
     if (dirtyTabs.has(relPath)) {
-      const ok = window.confirm(
-        `Tệp "${customPairs[relPath]?.name ?? relPath}" đang có thay đổi chưa lưu. Bạn chắc chắn muốn đóng tab và hủy thay đổi?`,
-      );
+      const ok = await useExplorerStore.getState().confirmAction({
+        title: 'Đóng tab tệp',
+        message: `Tệp "${customPairs[relPath]?.name ?? relPath}" đang có thay đổi chưa lưu. Bạn chắc chắn muốn đóng tab và hủy thay đổi?`,
+        confirmLabel: 'Đóng tab',
+        variant: 'warning',
+      });
       if (!ok) return;
     }
     if (isCustomPairTabKey(relPath)) {
@@ -843,9 +849,12 @@ export const FolderDiffModal: React.FC<{ embedded?: boolean }> = ({
     }
 
     const dirLabel = direction === 'left_to_right' ? 'Trái → Phải' : 'Phải → Trái';
-    const confirmed = window.confirm(
-      `Đồng bộ ${items.length} tệp theo hướng ${dirLabel}? Các tệp trùng tên ở bên đích sẽ bị ghi đè.`,
-    );
+    const confirmed = await useExplorerStore.getState().confirmAction({
+      title: 'Đồng bộ tệp',
+      message: `Đồng bộ ${items.length} tệp theo hướng ${dirLabel}? Các tệp trùng tên ở bên đích sẽ bị ghi đè.`,
+      confirmLabel: 'Đồng bộ',
+      variant: 'warning',
+    });
     if (!confirmed) return;
 
     setSyncing(true);
@@ -1224,8 +1233,14 @@ export const FolderDiffModal: React.FC<{ embedded?: boolean }> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (window.confirm('Xóa toàn bộ lịch sử chưa ghim?')) {
+                      onClick={async () => {
+                        const ok = await useExplorerStore.getState().confirmAction({
+                          title: 'Xóa lịch sử so sánh',
+                          message: 'Xóa toàn bộ lịch sử chưa ghim?',
+                          confirmLabel: 'Xóa lịch sử',
+                          variant: 'danger',
+                        });
+                        if (ok) {
                           clearFolderDiffHistory(false);
                         }
                       }}
@@ -1660,8 +1675,14 @@ export const FolderDiffModal: React.FC<{ embedded?: boolean }> = ({
                   {folderDiffHistory.some((h) => !h.pinned) && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (window.confirm('Xóa toàn bộ lịch sử chưa ghim?')) {
+                      onClick={async () => {
+                        const ok = await useExplorerStore.getState().confirmAction({
+                          title: 'Xóa lịch sử so sánh',
+                          message: 'Xóa toàn bộ lịch sử chưa ghim?',
+                          confirmLabel: 'Xóa lịch sử',
+                          variant: 'danger',
+                        });
+                        if (ok) {
                           clearFolderDiffHistory(false);
                         }
                       }}

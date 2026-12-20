@@ -4,6 +4,8 @@
 [data-theme="dark"] {
   --bg-app: #0F172A;
   --bg-surface: #1B2336;
+  --bg-elevated: #141C2E;
+  --bg-card: #1E293B;
   --bg-muted: #272F42;
   --bg-hover: #1E293B;
   --bg-active: #334155;
@@ -19,11 +21,16 @@
   --destructive: #EF4444;
   --destructive-soft: rgba(239, 68, 68, 0.14);
   --warning: #F59E0B;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
 [data-theme="light"] {
   --bg-app: #F8FAFC;
   --bg-surface: #FFFFFF;
+  --bg-elevated: #F1F5F9;
+  --bg-card: #FFFFFF;
   --bg-muted: #F1F5F9;
   --bg-hover: #E2E8F0;
   --bg-active: #DBEAFE;
@@ -39,6 +46,9 @@
   --destructive: #DC2626;
   --destructive-soft: rgba(220, 38, 38, 0.12);
   --warning: #D97706;
+  --warning-soft: rgba(217, 119, 6, 0.12);
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 12px 28px rgba(15, 23, 42, 0.14);
 }
 
 * {
@@ -340,4 +350,34 @@ body,
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
   margin: 0.5rem 0;
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dialogIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-toast-in {
+  animation: toastIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-dialog-in {
+  animation: dialogIn 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }

@@ -22,6 +22,7 @@ interface NavItem {
   id: AppView;
   shortLabel: string;
   fullLabel: string;
+  shortcut: string;
   icon: React.ReactNode;
   iconBg: string;
 }
@@ -31,6 +32,7 @@ const TOP_NAV_ITEMS: NavItem[] = [
     id: 'explorer',
     shortLabel: 'Duyệt File',
     fullLabel: 'Duyệt File & Thư mục',
+    shortcut: 'Ctrl+1',
     icon: <FolderOpen className="w-[18px] h-[18px] text-amber-400" />,
     iconBg: 'bg-amber-500/12',
   },
@@ -38,6 +40,7 @@ const TOP_NAV_ITEMS: NavItem[] = [
     id: 'folder_diff',
     shortLabel: 'So sánh',
     fullLabel: 'So sánh Thư mục (Diff)',
+    shortcut: 'Ctrl+2',
     icon: <FolderGit2 className="w-[18px] h-[18px] text-sky-400" />,
     iconBg: 'bg-sky-500/12',
   },
@@ -45,6 +48,7 @@ const TOP_NAV_ITEMS: NavItem[] = [
     id: 'ftp',
     shortLabel: 'FTP',
     fullLabel: 'Quản lý & Tải FTP',
+    shortcut: 'Ctrl+3',
     icon: <Server className="w-[18px] h-[18px] text-orange-400" />,
     iconBg: 'bg-orange-500/12',
   },
@@ -52,6 +56,7 @@ const TOP_NAV_ITEMS: NavItem[] = [
     id: 'disk_analyzer',
     shortLabel: 'Ổ đĩa',
     fullLabel: 'Phân tích Dung lượng',
+    shortcut: 'Ctrl+4',
     icon: <PieChart className="w-[18px] h-[18px] text-emerald-400" />,
     iconBg: 'bg-emerald-500/12',
   },
@@ -59,6 +64,7 @@ const TOP_NAV_ITEMS: NavItem[] = [
     id: 'updater',
     shortLabel: 'Cập nhật',
     fullLabel: 'Cập nhật App & Driver',
+    shortcut: 'Ctrl+5',
     icon: <DownloadCloud className="w-[18px] h-[18px] text-violet-400" />,
     iconBg: 'bg-violet-500/12',
   },
@@ -66,6 +72,7 @@ const TOP_NAV_ITEMS: NavItem[] = [
     id: 'uninstaller',
     shortLabel: 'Gỡ App',
     fullLabel: 'Gỡ Cài đặt (Deep Clean)',
+    shortcut: 'Ctrl+6',
     icon: <PackageX className="w-[18px] h-[18px] text-rose-400" />,
     iconBg: 'bg-rose-500/12',
   },
@@ -73,6 +80,7 @@ const TOP_NAV_ITEMS: NavItem[] = [
     id: 'devkit',
     shortLabel: 'DevKit',
     fullLabel: 'DevKit — Công cụ Dev',
+    shortcut: 'Ctrl+7',
     icon: <Terminal className="w-[18px] h-[18px] text-cyan-400" />,
     iconBg: 'bg-cyan-500/12',
   },
@@ -95,7 +103,7 @@ export const NavRail: React.FC = () => {
         key={item.id}
         type="button"
         onClick={() => setActiveView(item.id)}
-        title={item.fullLabel}
+        title={`${item.fullLabel} (${item.shortcut})`}
         aria-label={item.fullLabel}
         className={`relative w-full rounded-lg cursor-pointer transition-colors duration-150 flex ${
           navRailExpanded
@@ -170,6 +178,7 @@ export const NavRail: React.FC = () => {
           id: 'settings',
           shortLabel: 'Cài đặt',
           fullLabel: 'Cài đặt & Hệ thống',
+          shortcut: 'Ctrl+8',
           icon: <Settings className="w-[18px] h-[18px] text-[var(--text-primary)]" />,
           iconBg: 'bg-slate-500/15',
         })}

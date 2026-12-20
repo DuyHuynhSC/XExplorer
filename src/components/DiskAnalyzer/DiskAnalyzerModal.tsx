@@ -355,7 +355,13 @@ export const DiskAnalyzerModal: React.FC<{ embedded?: boolean }> = ({
     const msg = permanentDelete
       ? `Bạn chắc chắn muốn XÓA VĨNH VIỄN ${selectedEntries.length} mục (~${formatBytes(selectedTotalBytes)})? Không thể hoàn tác!`
       : `Chuyển ${selectedEntries.length} mục (~${formatBytes(selectedTotalBytes)}) vào Recycle Bin?`;
-    if (!window.confirm(msg)) return;
+    const ok = await useExplorerStore.getState().confirmAction({
+      title: permanentDelete ? 'Xóa vĩnh viễn dữ liệu' : 'Chuyển vào Recycle Bin',
+      message: msg,
+      confirmLabel: permanentDelete ? 'Xóa vĩnh viễn' : 'Dọn dẹp',
+      variant: permanentDelete ? 'danger' : 'warning',
+    });
+    if (!ok) return;
 
     const cid = genId('clean');
     activeCleanupIdRef.current = cid;

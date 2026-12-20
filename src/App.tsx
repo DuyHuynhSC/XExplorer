@@ -2,6 +2,8 @@ import React, { useEffect } from 'react';
 import { AiDiffModal } from './components/AI/AiDiffModal';
 import { AiSettingsModal } from './components/AI/AiSettingsModal';
 import { BatchRenameModal } from './components/Common/BatchRenameModal';
+import { CommandPalette } from './components/Common/CommandPalette';
+import { ConfirmDialog } from './components/Common/ConfirmDialog';
 import { FileDragOverlay } from './components/Common/FileDragOverlay';
 import { SystemSettingsModal } from './components/Common/SystemSettingsModal';
 import { ToastContainer } from './components/Common/ToastContainer';
@@ -222,6 +224,8 @@ export const App: React.FC = () => {
       </div>
 
       {/* Floating Dialog Overlays */}
+      <CommandPalette />
+      <ConfirmDialog />
       <AiSettingsModal />
       <AiDiffModal />
       <BatchRenameModal />

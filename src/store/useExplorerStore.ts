@@ -6,6 +6,8 @@ import type {
   AppView,
   ClipboardState,
   ColumnWidths,
+  ConfirmDialogOptions,
+  DevKitTabId,
   FileOpProgress,
   FileTagMap,
   FilterCriteria,
@@ -185,6 +187,12 @@ interface ExplorerStore {
   ftpManagerOpen: boolean;
   appUninstallerOpen: boolean;
   devKitOpen: boolean;
+  devKitActiveTab: DevKitTabId;
+  commandPaletteOpen: boolean;
+  confirmDialog: {
+    options: ConfirmDialogOptions;
+    resolve: (accepted: boolean) => void;
+  } | null;
   folderDiffOpen: boolean;
   activeView: AppView;
   visitedViews: AppView[];
@@ -301,6 +309,12 @@ interface ExplorerStore {
   closeAppUninstaller: () => void;
   openDevKit: () => void;
   closeDevKit: () => void;
+  setDevKitActiveTab: (tab: DevKitTabId) => void;
+  openDevKitTab: (tab: DevKitTabId) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  toggleCommandPalette: () => void;
+  confirmAction: (options: ConfirmDialogOptions) => Promise<boolean>;
+  resolveConfirmDialog: (accepted: boolean) => void;
   closeSystemSettings: () => void;
   openFolderDiff: (left?: string, right?: string, options?: { autoRun?: boolean }) => void;
   closeFolderDiff: () => void;
@@ -415,6 +429,9 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     ftpManagerOpen: false,
     appUninstallerOpen: false,
     devKitOpen: false,
+    devKitActiveTab: 'env',
+    commandPaletteOpen: false,
+    confirmDialog: null,
     folderDiffOpen: false,
     activeView: 'explorer',
     visitedViews: ['explorer'],
@@ -1595,6 +1612,51 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
       }));
     },
 
+    setDevKitActiveTab: (tab) => {
+      set({ devKitActiveTab: tab });
+    },
+
+    openDevKitTab: (tab) => {
+      set((s) => ({
+        devKitActiveTab: tab,
+        devKitOpen: true,
+        activeView: 'devkit',
+        visitedViews: s.visitedViews.includes('devkit')
+          ? s.visitedViews
+          : [...s.visitedViews, 'devkit'],
+      }));
+    },
+
+    setCommandPaletteOpen: (open) => {
+      set({ commandPaletteOpen: open });
+    },
+
+    toggleCommandPalette: () => {
+      set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen }));
+    },
+
+    confirmAction: (options) => {
+      const prev = get().confirmDialog;
+      if (prev) {
+        prev.resolve(false);
+      }
+      return new Promise<boolean>((resolve) => {
+        set({
+          confirmDialog: {
+            options,
+            resolve,
+          },
+        });
+      });
+    },
+
+    resolveConfirmDialog: (accepted) => {
+      const current = get().confirmDialog;
+      if (!current) return;
+      set({ confirmDialog: null });
+      current.resolve(accepted);
+    },
+
     setActiveView: (view) => {
       if (view === 'folder_diff') {
         const s = get();
@@ -1760,9 +1822,12 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
           const previewNames = conflicts.slice(0, 5).map((n) => `• ${n}`).join('\n');
           const extra =
             conflicts.length > 5 ? `\n...và ${conflicts.length - 5} mục khác` : '';
-          const confirmed = window.confirm(
-            `Thư mục "${getBaseName(destDir)}" đã có ${conflicts.length} mục trùng tên:\n${previewNames}${extra}\n\nBạn có muốn GHI ĐÈ không?`,
-          );
+          const confirmed = await get().confirmAction({
+            title: 'Xác nhận ghi đè',
+            message: `Thư mục "${getBaseName(destDir)}" đã có ${conflicts.length} mục trùng tên:\n${previewNames}${extra}\n\nBạn có muốn GHI ĐÈ không?`,
+            confirmLabel: 'Ghi đè',
+            variant: 'warning',
+          });
           if (!confirmed) {
             set({ draggingFiles: null });
             return;

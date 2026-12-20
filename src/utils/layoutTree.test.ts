@@ -3,6 +3,7 @@ import {
   closePane,
   createPaneNode,
   createPresetLayout,
+  detectLayoutPreset,
   findPane,
   getAllPanes,
   moveTabBetweenPanes,
@@ -52,5 +53,17 @@ describe('layoutTree', () => {
     expect(afterP2.tabs).toHaveLength(2);
     expect(afterP2.activeTabId).toBe(tabId);
     expect(afterP1.tabs.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('detectLayoutPreset nhận diện đúng cả 5 preset và trả về null cho bố cục tùy biến', () => {
+    expect(detectLayoutPreset(createPresetLayout('single').tree)).toBe('single');
+    expect(detectLayoutPreset(createPresetLayout('dual-v').tree)).toBe('dual-v');
+    expect(detectLayoutPreset(createPresetLayout('dual-h').tree)).toBe('dual-h');
+    expect(detectLayoutPreset(createPresetLayout('triple').tree)).toBe('triple');
+    expect(detectLayoutPreset(createPresetLayout('quad').tree)).toBe('quad');
+
+    const triple = createPresetLayout('triple').tree;
+    const custom = splitPane(triple, getAllPanes(triple)[0].id, 'vertical').tree;
+    expect(detectLayoutPreset(custom)).toBeNull();
   });
 });

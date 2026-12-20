@@ -154,13 +154,13 @@ export const HostsEditorTab: React.FC = () => {
   };
 
   const handleRestoreBackup = async (b: BackupFileInfo) => {
-    if (
-      !window.confirm(
-        `Khôi phục file hosts từ "${b.name}"?\nHệ thống sẽ hỏi UAC và tự flush DNS sau khi khôi phục.`,
-      )
-    ) {
-      return;
-    }
+    const ok = await useExplorerStore.getState().confirmAction({
+      title: 'Khôi phục file Hosts',
+      message: `Khôi phục file hosts từ "${b.name}"?\nHệ thống sẽ hỏi UAC và tự flush DNS sau khi khôi phục.`,
+      confirmLabel: 'Khôi phục',
+      variant: 'warning',
+    });
+    if (!ok) return;
     setSaving(true);
     try {
       const res = await tauriApi.devkitRestoreHostsBackup(b.path);
