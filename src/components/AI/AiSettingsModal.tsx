@@ -34,7 +34,9 @@ const PROVIDER_DEFAULTS: Record<
   },
 };
 
-export const AiSettingsModal: React.FC = () => {
+export const AiSettingsModal: React.FC<{ embedded?: boolean }> = ({
+  embedded = false,
+}) => {
   const {
     aiSettingsOpen,
     closeAiSettings,
@@ -56,14 +58,14 @@ export const AiSettingsModal: React.FC = () => {
   const [profileName, setProfileName] = useState('');
 
   useEffect(() => {
-    if (aiSettingsOpen) {
+    if (embedded || aiSettingsOpen) {
       setDraft(aiConfig);
       setTestResult(null);
       setModels([]);
     }
-  }, [aiSettingsOpen, aiConfig]);
+  }, [embedded, aiSettingsOpen, aiConfig]);
 
-  if (!aiSettingsOpen) return null;
+  if (!embedded && !aiSettingsOpen) return null;
 
   const handleSwitchProvider = (nextProvider: AiProvider) => {
     const knownDefaultUrls = Object.values(PROVIDER_DEFAULTS).map((p) => p.baseUrl);
@@ -113,17 +115,29 @@ export const AiSettingsModal: React.FC = () => {
     e.preventDefault();
     setAiConfig(draft);
     pushToast('success', 'Đã lưu cấu hình AI');
-    closeAiSettings();
+    if (!embedded) {
+      closeAiSettings();
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4">
+    <div
+      className={
+        embedded
+          ? 'w-full'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4'
+      }
+    >
       <form
         onSubmit={handleSave}
-        className="w-full max-w-xl rounded-xl border shadow-2xl flex flex-col overflow-hidden"
+        className={
+          embedded
+            ? 'w-full rounded-lg border flex flex-col overflow-hidden'
+            : 'w-full max-w-xl rounded-xl border shadow-2xl flex flex-col overflow-hidden'
+        }
         style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-strong)',
+          backgroundColor: embedded ? 'var(--bg-app)' : 'var(--bg-surface)',
+          borderColor: embedded ? 'var(--border-subtle)' : 'var(--border-strong)',
         }}
       >
         {/* Header */}
@@ -135,17 +149,25 @@ export const AiSettingsModal: React.FC = () => {
             <Sparkles className="w-4 h-4 text-[var(--accent)]" />
             <h2 className="text-sm font-semibold">Cấu hình AI (Local / Gemini / Claude)</h2>
           </div>
-          <button
-            type="button"
-            onClick={closeAiSettings}
-            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={closeAiSettings}
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {/* Body */}
-        <div className="p-4 space-y-3.5 text-xs max-h-[75vh] overflow-y-auto">
+        <div
+          className={
+            embedded
+              ? 'p-4 space-y-3.5 text-xs'
+              : 'p-4 space-y-3.5 text-xs max-h-[75vh] overflow-y-auto'
+          }
+        >
           {/* Saved Profiles */}
           <div className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-2">
             <div className="text-[0.6875rem] font-semibold text-[var(--text-secondary)]">
@@ -430,13 +452,15 @@ export const AiSettingsModal: React.FC = () => {
           </button>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={closeAiSettings}
-              className="px-3 py-1.5 rounded text-xs bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
-            >
-              Hủy
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                onClick={closeAiSettings}
+                className="px-3 py-1.5 rounded text-xs bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                Hủy
+              </button>
+            )}
             <button
               type="submit"
               className="px-4 py-1.5 rounded text-xs font-semibold bg-[var(--accent)] text-slate-950 hover:opacity-90 cursor-pointer"

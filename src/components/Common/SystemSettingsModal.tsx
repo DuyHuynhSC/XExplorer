@@ -12,7 +12,6 @@ import {
   RotateCcw,
   Settings,
   SlidersHorizontal,
-  Sparkles,
   Terminal,
   Type,
   X,
@@ -20,6 +19,7 @@ import {
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { WindowsIntegrationStatus } from '../../types/explorer';
+import { AiSettingsModal } from '../AI/AiSettingsModal';
 
 const HOTKEY_PRESETS = ['Ctrl+Alt+E', 'Alt+Space', 'Ctrl+Shift+E', 'Ctrl+Alt+X'];
 
@@ -39,8 +39,6 @@ export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
     fontScale,
     adjustFontScale,
     resetFontScale,
-    aiConfig,
-    openAiSettings,
   } = useExplorerStore();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('display_ai');
@@ -341,35 +339,8 @@ export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
                 </div>
               </div>
 
-              {/* AI Config */}
-              <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] flex items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <div className="font-semibold text-[var(--text-primary)]">
-                      Cấu hình Local AI &amp; Proxy
-                    </div>
-                    <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                      Provider: <strong className="text-[var(--text-primary)]">{aiConfig.provider}</strong>
-                      {' · '}
-                      Model:{' '}
-                      <strong className="text-[var(--text-primary)]">
-                        {aiConfig.model || 'Chưa cấu hình'}
-                      </strong>
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeSystemSettings();
-                    openAiSettings();
-                  }}
-                  className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--accent)] text-slate-950 hover:opacity-90 cursor-pointer shrink-0"
-                >
-                  Mở cấu hình AI...
-                </button>
-              </div>
+              {/* AI Config (Embedded inline) */}
+              <AiSettingsModal embedded />
             </>
           )}
 

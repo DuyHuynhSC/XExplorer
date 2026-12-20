@@ -162,7 +162,7 @@ export const NavRail: React.FC = () => {
           id: 'settings',
           shortLabel: 'Cài đặt',
           fullLabel: 'Cài đặt & Hệ thống',
-          icon: <Settings className="w-[18px] h-[18px] text-slate-300" />,
+          icon: <Settings className="w-[18px] h-[18px] text-[var(--text-primary)]" />,
           iconBg: 'bg-slate-500/15',
         })}
 
