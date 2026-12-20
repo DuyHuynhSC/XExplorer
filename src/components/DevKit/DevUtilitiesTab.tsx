@@ -269,7 +269,7 @@ export const DevUtilitiesTab: React.FC = () => {
     if (!isTauri()) return;
     if (!aiConfig.model.trim()) {
       pushToast(
-        'warn',
+        'info',
         'Chưa cấu hình AI Model. Vui lòng vào Cài đặt -> Cấu hình AI trước.',
       );
       return;

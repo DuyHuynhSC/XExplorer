@@ -110,7 +110,7 @@ export const HostsEditorTab: React.FC = () => {
     const ip = newIp.trim();
     const hostnames = newHosts.trim();
     if (!ip || !hostnames) {
-      pushToast('warn', 'Vui lòng nhập đầy đủ IP và Hostname.');
+      pushToast('info', 'Vui lòng nhập đầy đủ IP và Hostname.');
       return;
     }
     const next: HostsEntry = {

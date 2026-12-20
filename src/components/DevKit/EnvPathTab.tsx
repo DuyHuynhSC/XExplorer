@@ -324,7 +324,7 @@ export const EnvPathTab: React.FC = () => {
     const name = newVarName.trim();
     if (!name) return;
     if (vars.some((v) => v.name.toLowerCase() === name.toLowerCase())) {
-      pushToast('warn', `Biến "${name}" đã tồn tại trong scope này.`);
+      pushToast('info', `Biến "${name}" đã tồn tại trong scope này.`);
       return;
     }
     setVars((prev) => [
