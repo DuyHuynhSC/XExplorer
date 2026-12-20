@@ -9,15 +9,10 @@ import {
   Columns2,
   Copy,
   DownloadCloud,
-  Eye,
-  EyeOff,
-  FileArchive,
   FileEdit,
   FolderGit2,
   FolderKanban,
-  GitCompareArrows,
   Grid2x2,
-  Grid3x3,
   LayoutPanelLeft,
   Moon,
   PanelLeft,
@@ -30,17 +25,15 @@ import {
   Save,
   Server,
   Settings,
-  Sparkles,
   Square,
   Sun,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
-import { save } from '@tauri-apps/plugin-dialog';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { LayoutPreset, WorkspaceIconId } from '../../types/explorer';
-import { getBaseName, getParentPath } from '../../utils/format';
 import { findPane } from '../../utils/layoutTree';
 import {
   DEFAULT_WORKSPACE_COLOR,
@@ -76,18 +69,10 @@ export const Toolbar: React.FC = () => {
     resetFontScale,
     openDiskAnalyzer,
     openUpdater,
-    openAiSettings,
-    openAiDiff,
     openBatchRename,
     openSystemSettings,
     openFolderDiff,
     openFtpManager,
-    triggerRefresh,
-    pushToast,
-    showHiddenFiles,
-    toggleShowHiddenFiles,
-    showGridLines,
-    toggleGridLines,
     applyLayoutPreset,
     layoutTree,
     activePaneId,
@@ -105,8 +90,7 @@ export const Toolbar: React.FC = () => {
   } = useExplorerStore();
 
   const [wsOpen, setWsOpen] = useState(false);
-  const [zipOpen, setZipOpen] = useState(false);
-  const [zipBusy, setZipBusy] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [wsName, setWsName] = useState('');
   const [wsColor, setWsColor] = useState<string>(DEFAULT_WORKSPACE_COLOR);
   const [wsIcon, setWsIcon] = useState<WorkspaceIconId>(DEFAULT_WORKSPACE_ICON);
@@ -115,76 +99,22 @@ export const Toolbar: React.FC = () => {
   const [editWsColor, setEditWsColor] = useState<string>(DEFAULT_WORKSPACE_COLOR);
   const [editWsIcon, setEditWsIcon] = useState<WorkspaceIconId>(DEFAULT_WORKSPACE_ICON);
   const wsPopoverRef = useRef<HTMLDivElement | null>(null);
-  const zipPopoverRef = useRef<HTMLDivElement | null>(null);
+  const toolsPopoverRef = useRef<HTMLDivElement | null>(null);
 
   const activePane = findPane(layoutTree, activePaneId);
   const activeTab = activePane?.tabs.find((t) => t.id === activePane.activeTabId);
   const selectedPaths = activeTab?.selectedPaths ?? [];
-  const activeDir = activeTab?.path ?? '';
-  const singleZipPath =
-    selectedPaths.length === 1 && selectedPaths[0].toLowerCase().endsWith('.zip')
-      ? selectedPaths[0]
-      : null;
-
-  const handleCompressZip = async () => {
-    if (selectedPaths.length === 0 || !isTauri() || zipBusy) return;
-    setZipOpen(false);
-    const baseName =
-      selectedPaths.length === 1
-        ? getBaseName(selectedPaths[0]).replace(/\.[^/.]+$/, '')
-        : getBaseName(activeDir) || 'archive';
-    const parent = getParentPath(selectedPaths[0]) || activeDir || 'C:\\';
-    const defaultDest = `${parent.replace(/[\\/]+$/, '')}\\${baseName}.zip`;
-    const chosen = await save({
-      defaultPath: defaultDest,
-      filters: [{ name: 'ZIP Archive', extensions: ['zip'] }],
-    });
-    if (!chosen) return;
-    setZipBusy(true);
-    try {
-      await tauriApi.compressToZip(selectedPaths, chosen);
-      pushToast('success', `Đã nén thành ${getBaseName(chosen)}`);
-      triggerRefresh(activeDir);
-    } catch (err) {
-      pushToast('error', String(err));
-    } finally {
-      setZipBusy(false);
-    }
-  };
-
-  const handleExtractZip = async (intoSubfolder: boolean) => {
-    if (!singleZipPath || !isTauri() || zipBusy) return;
-    setZipOpen(false);
-    const parent = getParentPath(singleZipPath) || activeDir || 'C:\\';
-    const stem = getBaseName(singleZipPath).replace(/\.zip$/i, '');
-    const destDir = intoSubfolder
-      ? `${parent.replace(/[\\/]+$/, '')}\\${stem}`
-      : parent;
-    setZipBusy(true);
-    try {
-      await tauriApi.extractZip(singleZipPath, destDir);
-      pushToast(
-        'success',
-        intoSubfolder ? `Đã giải nén vào thư mục "${stem}"` : 'Đã giải nén tại chỗ',
-      );
-      triggerRefresh(activeDir);
-    } catch (err) {
-      pushToast('error', String(err));
-    } finally {
-      setZipBusy(false);
-    }
-  };
 
   useEffect(() => {
-    if (!zipOpen) return;
+    if (!toolsOpen) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (zipPopoverRef.current && !zipPopoverRef.current.contains(e.target as Node)) {
-        setZipOpen(false);
+      if (toolsPopoverRef.current && !toolsPopoverRef.current.contains(e.target as Node)) {
+        setToolsOpen(false);
       }
     };
     document.addEventListener('mousedown', onMouseDown);
     return () => document.removeEventListener('mousedown', onMouseDown);
-  }, [zipOpen]);
+  }, [toolsOpen]);
 
   useEffect(() => {
     if (!wsOpen) return;
@@ -614,66 +544,7 @@ export const Toolbar: React.FC = () => {
           )}
         </div>
 
-        <button
-          type="button"
-          disabled={selectedPaths.length === 0}
-          onClick={() => openBatchRename(selectedPaths)}
-          title="Đổi tên hàng loạt các mục đang chọn (F2 khi chọn nhiều mục)"
-          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer disabled:cursor-default transition-colors duration-150"
-        >
-          <FileEdit className="w-3.5 h-3.5 text-amber-400" />
-          <span className="hidden xl:inline">Đổi tên loạt</span>
-        </button>
-
-        <div className="relative" ref={zipPopoverRef}>
-          <button
-            type="button"
-            disabled={selectedPaths.length === 0 || zipBusy}
-            onClick={() => setZipOpen((v) => !v)}
-            title="Nén & Giải nén .zip các mục đang chọn"
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer disabled:cursor-default transition-colors duration-150"
-          >
-            <FileArchive className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="hidden xl:inline">ZIP</span>
-          </button>
-
-          {zipOpen && (
-            <div
-              className="absolute right-0 top-full mt-1 w-60 rounded-lg border shadow-xl z-50 p-1 space-y-0.5 text-xs"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-strong)',
-              }}
-            >
-              <button
-                type="button"
-                onClick={handleCompressZip}
-                className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer text-[var(--text-primary)]"
-              >
-                Nén {selectedPaths.length} mục thành .zip...
-              </button>
-              {singleZipPath && (
-                <>
-                  <div className="my-1 border-t border-[var(--border-subtle)]" />
-                  <button
-                    type="button"
-                    onClick={() => handleExtractZip(false)}
-                    className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer text-[var(--text-primary)]"
-                  >
-                    Giải nén tại đây
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleExtractZip(true)}
-                    className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer text-[var(--text-primary)] truncate"
-                  >
-                    Giải nén vào "{getBaseName(singleZipPath).replace(/\.zip$/i, '')}\"
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
+        <div className="w-px h-4 bg-[var(--border-subtle)] mx-0.5 shrink-0" />
 
         <button
           type="button"
@@ -687,46 +558,6 @@ export const Toolbar: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => openAiDiff()}
-          title="AI So sánh 2 tệp giữa 2 Panel"
-          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
-        >
-          <GitCompareArrows className="w-3.5 h-3.5 text-[var(--accent)]" />
-          <span className="hidden xl:inline">AI Diff</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={openAiSettings}
-          title="Cấu hình Local AI & Proxy"
-          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--accent)] cursor-pointer transition-colors duration-150"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">AI</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={openUpdater}
-          title="Kiểm tra cập nhật Ứng dụng & Driver"
-          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--accent)] cursor-pointer transition-colors duration-150"
-        >
-          <DownloadCloud className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Cập nhật</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openDiskAnalyzer('C:\\')}
-          title="Phân tích dung lượng & Dọn dẹp ổ đĩa"
-          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--accent-cta)] cursor-pointer transition-colors duration-150"
-        >
-          <PieChart className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Phân tích ổ đĩa</span>
-        </button>
-
-        <button
-          type="button"
           onClick={openFtpManager}
           title="Quản lý & Dọn dẹp FTP / FTPS"
           className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-amber-400 cursor-pointer transition-colors duration-150"
@@ -735,35 +566,79 @@ export const Toolbar: React.FC = () => {
           <span className="hidden md:inline">FTP</span>
         </button>
 
-        <button
-          type="button"
-          onClick={toggleShowHiddenFiles}
-          title={showHiddenFiles ? 'Ẩn file & folder ẩn (Ctrl+H)' : 'Hiện file & folder ẩn (Ctrl+H)'}
-          aria-label="Toggle Hidden Files"
-          className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border cursor-pointer transition-colors duration-150 ${
-            showHiddenFiles
-              ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-              : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          {showHiddenFiles ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-          <span className="hidden lg:inline">File ẩn</span>
-        </button>
+        <div className="relative" ref={toolsPopoverRef}>
+          <button
+            type="button"
+            onClick={() => setToolsOpen((v) => !v)}
+            title="Công cụ nâng cao (Đổi tên loạt, Phân tích ổ đĩa, Cập nhật)"
+            aria-label="Công cụ"
+            className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border cursor-pointer transition-colors duration-150 ${
+              toolsOpen
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                : 'bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+            }`}
+          >
+            <Wrench className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            <span className="hidden md:inline">Công cụ</span>
+            <ChevronDown className="w-3 h-3 opacity-70" />
+          </button>
 
-        <button
-          type="button"
-          onClick={toggleGridLines}
-          title={showGridLines ? 'Ẩn đường lưới (Gridlines)' : 'Hiện đường lưới (Gridlines)'}
-          aria-label="Toggle Grid Lines"
-          className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border cursor-pointer transition-colors duration-150 ${
-            showGridLines
-              ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-              : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <Grid3x3 className="w-3.5 h-3.5" />
-          <span className="hidden lg:inline">Lưới</span>
-        </button>
+          {toolsOpen && (
+            <div
+              className="absolute right-0 top-full mt-1 w-64 rounded-lg border shadow-xl z-50 p-1 space-y-0.5 text-xs"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <button
+                type="button"
+                disabled={selectedPaths.length === 0}
+                onClick={() => {
+                  setToolsOpen(false);
+                  openBatchRename(selectedPaths);
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer disabled:cursor-default"
+              >
+                <span className="flex items-center gap-2">
+                  <FileEdit className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Đổi tên hàng loạt</span>
+                </span>
+                {selectedPaths.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--bg-muted)] text-[10px] font-mono-tabular text-[var(--text-secondary)]">
+                    {selectedPaths.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setToolsOpen(false);
+                  openDiskAnalyzer('C:\\');
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+              >
+                <PieChart className="w-3.5 h-3.5 text-[var(--accent-cta)]" />
+                <span>Phân tích dung lượng ổ đĩa</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setToolsOpen(false);
+                  openUpdater();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+              >
+                <DownloadCloud className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>Kiểm tra cập nhật App &amp; Driver</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="w-px h-4 bg-[var(--border-subtle)] mx-0.5 shrink-0" />
 
         <button
           type="button"
@@ -780,19 +655,21 @@ export const Toolbar: React.FC = () => {
           <span>Preview</span>
         </button>
 
-        <button
-          type="button"
-          onClick={resetFontScale}
-          title="Cỡ chữ (Ctrl + Cuộn chuột để đổi, click hoặc Ctrl+0 để đặt lại 100%)"
-          className="px-2 py-1 rounded text-[0.6875rem] font-mono-tabular bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
-        >
-          {Math.round(fontScale * 100)}%
-        </button>
+        {Math.round(fontScale * 100) !== 100 && (
+          <button
+            type="button"
+            onClick={resetFontScale}
+            title="Cỡ chữ (Ctrl + Cuộn chuột để đổi, click hoặc Ctrl+0 để đặt lại 100%)"
+            className="px-2 py-1 rounded text-[0.6875rem] font-mono-tabular bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] cursor-pointer transition-colors duration-150"
+          >
+            {Math.round(fontScale * 100)}%
+          </button>
+        )}
 
         <button
           type="button"
           onClick={openSystemSettings}
-          title="Tích hợp hệ thống Windows (Khởi động cùng Win, Menu chuột phải, Phím tắt toàn cục)"
+          title="Cài đặt XExplorer & Hệ thống Windows"
           aria-label="Cài đặt hệ thống"
           className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
         >
