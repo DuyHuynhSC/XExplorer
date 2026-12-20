@@ -1,5 +1,6 @@
 use crate::models::{
-    FtpCleanupSummary, FtpFileCandidate, FtpFolderEntry, FtpProgressEvent, FtpSiteProfile,
+    FtpCleanupSummary, FtpDownloadItem, FtpDownloadSummary, FtpFileCandidate, FtpFolderEntry,
+    FtpProgressEvent, FtpRemoteEntry, FtpSiteProfile,
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -1269,6 +1270,360 @@ pub async fn ftp_execute_cleanup(
     .map_err(|e| format!("Task join error: {e}"))?
 }
 
+// ── FTP Browser & Download ─────────────────────────────────────────
+
+pub fn build_local_download_path(
+    dest_root: &Path,
+    base_remote_dir: &str,
+    remote_file_path: &str,
+) -> Result<PathBuf, String> {
+    let norm_base = normalize_ftp_path(base_remote_dir);
+    let norm_file = normalize_ftp_path(remote_file_path);
+
+    let rel_str = if norm_base == "/" {
+        norm_file.trim_start_matches('/')
+    } else if let Some(rest) = norm_file.strip_prefix(&format!("{norm_base}/")) {
+        rest
+    } else {
+        norm_file
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+    };
+
+    if rel_str.is_empty() {
+        return Err(format!("Invalid remote file path: '{remote_file_path}'"));
+    }
+
+    let mut target = dest_root.to_path_buf();
+    for seg in rel_str.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains('\\') || seg.contains(':') {
+            return Err(format!("Unsafe path segment '{seg}' in '{remote_file_path}'"));
+        }
+        target.push(seg);
+    }
+    Ok(target)
+}
+
+fn parent_ftp_dir(remote_path: &str) -> String {
+    let norm = normalize_ftp_path(remote_path);
+    if norm == "/" {
+        return "/".to_string();
+    }
+    match norm.rfind('/') {
+        Some(0) | None => "/".to_string(),
+        Some(idx) => norm[..idx].to_string(),
+    }
+}
+
+#[tauri::command]
+pub async fn ftp_list_directory(
+    profile: FtpSiteProfile,
+    path: String,
+) -> Result<Vec<FtpRemoteEntry>, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut ftp = open_ftp_connection(&profile)?;
+        let norm_path = normalize_ftp_path(&path);
+        let entries = list_ftp_entries(&mut ftp, &norm_path)?;
+        let _ = ftp.quit();
+
+        let mut list: Vec<FtpRemoteEntry> = entries
+            .into_iter()
+            .filter(|e| e.is_directory() || e.is_file())
+            .map(|e| {
+                let name = e.name().to_string();
+                let full_path = if norm_path == "/" {
+                    format!("/{name}")
+                } else {
+                    format!("{norm_path}/{name}")
+                };
+                let dt_local: DateTime<Local> = e.modified().into();
+                FtpRemoteEntry {
+                    name,
+                    full_path,
+                    is_dir: e.is_directory(),
+                    size: if e.is_directory() { 0 } else { e.size() as u64 },
+                    modified_ms: dt_local.timestamp_millis(),
+                    modified_display: dt_local.format("%Y-%m-%d %H:%M").to_string(),
+                }
+            })
+            .collect();
+
+        list.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        });
+        Ok(list)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn ftp_download_items(
+    app: AppHandle,
+    state: State<'_, FtpManagerState>,
+    profile: FtpSiteProfile,
+    items: Vec<FtpDownloadItem>,
+    local_dest_dir: String,
+    overwrite: bool,
+) -> Result<FtpDownloadSummary, String> {
+    state.cancel_flag.store(false, Ordering::SeqCst);
+    let cancel = state.cancel_flag.clone();
+
+    tokio::task::spawn_blocking(move || {
+        let trimmed_dest = local_dest_dir.trim();
+        if trimmed_dest.is_empty() {
+            return Err("Thư mục đích không được để trống.".to_string());
+        }
+        let dest_root = PathBuf::from(trimmed_dest);
+        fs::create_dir_all(&dest_root)
+            .map_err(|e| format!("Không thể tạo thư mục đích '{trimmed_dest}': {e}"))?;
+
+        emit_progress(
+            &app,
+            "download",
+            &profile.name,
+            0,
+            items.len().max(1),
+            &profile.host,
+            &format!("[{}] Đang kết nối {}:{} để tải xuống...", profile.name, profile.host, profile.port),
+            "info",
+            false,
+        );
+
+        let mut ftp = open_ftp_connection(&profile)?;
+
+        // Phase A: Expand directories into a flat queue of (remote_file, base_remote_dir)
+        let mut queue: Vec<(String, String)> = Vec::new();
+        let mut visited_dirs = HashSet::new();
+
+        for item in &items {
+            if cancel.load(Ordering::SeqCst) {
+                break;
+            }
+            let norm_item = normalize_ftp_path(&item.full_path);
+            let base_dir = parent_ftp_dir(&norm_item);
+
+            if !item.is_dir {
+                queue.push((norm_item, base_dir));
+                continue;
+            }
+
+            let mut stack = vec![norm_item.clone()];
+            while let Some(dir_path) = stack.pop() {
+                if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                if !visited_dirs.insert(dir_path.clone()) {
+                    continue;
+                }
+                emit_progress(
+                    &app,
+                    "download",
+                    &profile.name,
+                    0,
+                    queue.len().max(1),
+                    &dir_path,
+                    &format!("[{}] Đang quét thư mục {dir_path}...", profile.name),
+                    "info",
+                    false,
+                );
+                let entries = match list_ftp_entries(&mut ftp, &dir_path) {
+                    Ok(list) => list,
+                    Err(e) => {
+                        emit_progress(
+                            &app,
+                            "download",
+                            &profile.name,
+                            0,
+                            queue.len().max(1),
+                            &dir_path,
+                            &format!("[{}] Bỏ qua thư mục {dir_path}: {e}", profile.name),
+                            "warn",
+                            false,
+                        );
+                        continue;
+                    }
+                };
+                for entry in entries {
+                    let name = entry.name().to_string();
+                    let child_path = if dir_path == "/" {
+                        format!("/{name}")
+                    } else {
+                        format!("{dir_path}/{name}")
+                    };
+                    if entry.is_directory() {
+                        stack.push(child_path);
+                    } else if entry.is_file() {
+                        queue.push((child_path, base_dir.clone()));
+                    }
+                }
+            }
+        }
+
+        // Phase B: Download files via .part staging
+        let total_files = queue.len();
+        let mut downloaded = 0usize;
+        let mut skipped = 0usize;
+        let mut failed = 0usize;
+        let mut total_bytes = 0u64;
+        let mut errors = Vec::new();
+
+        for (idx, (remote_file, base_dir)) in queue.into_iter().enumerate() {
+            if cancel.load(Ordering::SeqCst) {
+                break;
+            }
+            let current = idx + 1;
+            let local_target = match build_local_download_path(&dest_root, &base_dir, &remote_file) {
+                Ok(p) => p,
+                Err(e) => {
+                    failed += 1;
+                    errors.push(e.clone());
+                    emit_progress(&app, "download", &profile.name, current, total_files, &remote_file, &e, "error", false);
+                    continue;
+                }
+            };
+
+            if !overwrite && local_target.exists() {
+                skipped += 1;
+                emit_progress(
+                    &app,
+                    "download",
+                    &profile.name,
+                    current,
+                    total_files,
+                    &remote_file,
+                    &format!("Bỏ qua (đã tồn tại): {}", local_target.display()),
+                    "info",
+                    false,
+                );
+                continue;
+            }
+
+            if let Some(parent) = local_target.parent() {
+                if let Err(e) = fs::create_dir_all(parent) {
+                    failed += 1;
+                    let msg = format!("Lỗi tạo thư mục '{}': {e}", parent.display());
+                    errors.push(msg.clone());
+                    emit_progress(&app, "download", &profile.name, current, total_files, &remote_file, &msg, "error", false);
+                    continue;
+                }
+            }
+
+            emit_progress(
+                &app,
+                "download",
+                &profile.name,
+                current,
+                total_files,
+                &remote_file,
+                &format!("Đang tải ({current}/{total_files}): {remote_file}"),
+                "info",
+                false,
+            );
+
+            let part_path = PathBuf::from(format!("{}.part", local_target.to_string_lossy()));
+            let mut bytes_written = 0u64;
+            let cancel_ref = cancel.clone();
+
+            let retr_res = ftp.retr(&remote_file, |stream| {
+                let mut file = fs::File::create(&part_path).map_err(|e| {
+                    suppaftp::FtpError::ConnectionError(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        e,
+                    ))
+                })?;
+                let mut buf = [0u8; 65536];
+                loop {
+                    if cancel_ref.load(Ordering::SeqCst) {
+                        return Err(suppaftp::FtpError::ConnectionError(std::io::Error::new(
+                            std::io::ErrorKind::Interrupted,
+                            "Cancelled by user",
+                        )));
+                    }
+                    let n = stream
+                        .read(&mut buf)
+                        .map_err(suppaftp::FtpError::ConnectionError)?;
+                    if n == 0 {
+                        break;
+                    }
+                    file.write_all(&buf[..n])
+                        .map_err(suppaftp::FtpError::ConnectionError)?;
+                    bytes_written += n as u64;
+                }
+                Ok(())
+            });
+
+            match retr_res {
+                Ok(_) => {
+                    if local_target.exists() {
+                        let _ = fs::remove_file(&local_target);
+                    }
+                    if let Err(e) = fs::rename(&part_path, &local_target) {
+                        let _ = fs::remove_file(&part_path);
+                        failed += 1;
+                        let msg = format!("Lỗi lưu file '{}': {e}", local_target.display());
+                        errors.push(msg.clone());
+                        emit_progress(&app, "download", &profile.name, current, total_files, &remote_file, &msg, "error", false);
+                    } else {
+                        downloaded += 1;
+                        total_bytes += bytes_written;
+                        emit_progress(
+                            &app,
+                            "download",
+                            &profile.name,
+                            current,
+                            total_files,
+                            &remote_file,
+                            &format!("Đã tải xong: {}", local_target.display()),
+                            "success",
+                            false,
+                        );
+                    }
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&part_path);
+                    if !cancel.load(Ordering::SeqCst) {
+                        failed += 1;
+                        let msg = format!("Lỗi tải '{remote_file}': {e}");
+                        errors.push(msg.clone());
+                        emit_progress(&app, "download", &profile.name, current, total_files, &remote_file, &msg, "error", false);
+                    }
+                }
+            }
+        }
+
+        let _ = ftp.quit();
+        let was_cancelled = cancel.load(Ordering::SeqCst);
+        emit_progress(
+            &app,
+            "download",
+            &profile.name,
+            total_files,
+            total_files,
+            "",
+            &format!("Hoàn tất tải xuống! Thành công: {downloaded}, Bỏ qua: {skipped}, Lỗi: {failed}"),
+            if failed > 0 { "warn" } else { "success" },
+            true,
+        );
+
+        Ok(FtpDownloadSummary {
+            total_files,
+            downloaded,
+            skipped,
+            failed,
+            total_bytes,
+            cancelled: was_cancelled,
+            local_dest_dir: dest_root.to_string_lossy().to_string(),
+            errors,
+        })
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
 // ── Unit Tests ─────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1386,5 +1741,26 @@ mod tests {
         assert_eq!(imported[0].remote_path_retention_days.get("/var/log"), Some(&3));
         assert!(imported[0].use_proxy);
         assert_eq!(imported[0].proxy_port, 3128);
+    }
+
+    #[test]
+    fn test_build_local_download_path() {
+        let dest = Path::new("D:\\Downloads");
+
+        let single = build_local_download_path(dest, "/logs", "/logs/app.log").unwrap();
+        assert_eq!(single, PathBuf::from("D:\\Downloads").join("app.log"));
+
+        let nested =
+            build_local_download_path(dest, "/logs", "/logs/2026/05/a.txt").unwrap();
+        assert_eq!(
+            nested,
+            PathBuf::from("D:\\Downloads")
+                .join("2026")
+                .join("05")
+                .join("a.txt")
+        );
+
+        let traversal = build_local_download_path(dest, "/logs", "/logs/../secret.txt");
+        assert!(traversal.is_err());
     }
 }

@@ -558,6 +558,34 @@ pub struct FtpCleanupSummary {
     pub updated_statuses: Vec<(String, String, String)>, // (profile_id, full_path, new_status)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FtpRemoteEntry {
+    pub name: String,
+    pub full_path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified_ms: i64,
+    pub modified_display: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FtpDownloadItem {
+    pub full_path: String,
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FtpDownloadSummary {
+    pub total_files: usize,
+    pub downloaded: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub total_bytes: u64,
+    pub cancelled: bool,
+    pub local_dest_dir: String,
+    pub errors: Vec<String>,
+}
+
 // ── App Uninstaller & Deep Clean ───────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

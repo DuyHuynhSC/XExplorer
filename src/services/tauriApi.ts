@@ -31,9 +31,12 @@ import type {
   FolderSizeUpdate,
   FolderStats,
   FtpCleanupSummary,
+  FtpDownloadItem,
+  FtpDownloadSummary,
   FtpFileCandidate,
   FtpFolderEntry,
   FtpProgressEvent,
+  FtpRemoteEntry,
   FtpSiteProfile,
   InstalledAppEntry,
   LeftoverItem,
@@ -337,6 +340,22 @@ export const tauriApi = {
     profiles: FtpSiteProfile[],
     candidates: FtpFileCandidate[],
   ) => invoke<FtpCleanupSummary>('ftp_execute_cleanup', { profiles, candidates }),
+
+  ftpListDirectory: (profile: FtpSiteProfile, path: string) =>
+    invoke<FtpRemoteEntry[]>('ftp_list_directory', { profile, path }),
+
+  ftpDownloadItems: (
+    profile: FtpSiteProfile,
+    items: FtpDownloadItem[],
+    localDestDir: string,
+    overwrite: boolean,
+  ) =>
+    invoke<FtpDownloadSummary>('ftp_download_items', {
+      profile,
+      items,
+      localDestDir,
+      overwrite,
+    }),
 
   ftpCancelOp: () => invoke<void>('ftp_cancel_op'),
 

@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   Eye,
   EyeOff,
+  FileText,
   Folder,
   FolderOpen,
   FolderTree,
@@ -34,10 +37,12 @@ import type {
   FtpFileCandidate,
   FtpFolderEntry,
   FtpProgressEvent,
+  FtpRemoteEntry,
   FtpSiteProfile,
 } from '../../types/explorer';
+import { findPane } from '../../utils/layoutTree';
 
-type ActiveTab = 'scan' | 'profiles' | 'folders';
+type ActiveTab = 'scan' | 'browse' | 'profiles' | 'folders';
 
 interface LogLine {
   id: number;
@@ -70,7 +75,14 @@ const createBlankProfile = (index = 1): FtpSiteProfile => ({
 });
 
 export const FtpManagerModal: React.FC = () => {
-  const { ftpManagerOpen, closeFtpManager, pushToast } = useExplorerStore();
+  const {
+    ftpManagerOpen,
+    closeFtpManager,
+    pushToast,
+    layoutTree,
+    activePaneId,
+    triggerRefresh,
+  } = useExplorerStore();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('scan');
   const [profiles, setProfiles] = useState<FtpSiteProfile[]>([]);
@@ -80,11 +92,24 @@ export const FtpManagerModal: React.FC = () => {
   // Scan & Cleanup state
   const [candidates, setCandidates] = useState<FtpFileCandidate[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [busyMode, setBusyMode] = useState<'idle' | 'scanning' | 'cleaning' | 'testing'>('idle');
+  const [busyMode, setBusyMode] = useState<
+    'idle' | 'scanning' | 'cleaning' | 'testing' | 'downloading'
+  >('idle');
   const [progress, setProgress] = useState<FtpProgressEvent | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [logsExpanded, setLogsExpanded] = useState(true);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  // Browse & Download state
+  const [browseProfileId, setBrowseProfileId] = useState<string | null>(null);
+  const [browsePath, setBrowsePath] = useState('/');
+  const [browsePathInput, setBrowsePathInput] = useState('/');
+  const [browseEntries, setBrowseEntries] = useState<FtpRemoteEntry[]>([]);
+  const [browseSelectedPaths, setBrowseSelectedPaths] = useState<string[]>([]);
+  const [browseSearch, setBrowseSearch] = useState('');
+  const [browseDestDir, setBrowseDestDir] = useState('');
+  const [browseOverwrite, setBrowseOverwrite] = useState(true);
+  const [browseLoading, setBrowseLoading] = useState(false);
 
   // Password eye toggles
   const [showFtpPass, setShowFtpPass] = useState(false);
@@ -122,12 +147,23 @@ export const FtpManagerModal: React.FC = () => {
           );
           setEditingProfileId((prev) => prev ?? loaded[0].id);
           setPickerProfileId((prev) => prev ?? loaded[0].id);
+          setBrowseProfileId((prev) => prev ?? loaded[0].id);
         }
       })
       .catch((err) => {
         pushToast('error', `Không tải được cấu hình FTP: ${String(err)}`);
       });
   }, [ftpManagerOpen, pushToast]);
+
+  useEffect(() => {
+    if (!ftpManagerOpen) return;
+    setBrowseDestDir((prev) => {
+      if (prev.trim()) return prev;
+      const pane = findPane(layoutTree, activePaneId);
+      const tab = pane?.tabs.find((t) => t.id === pane.activeTabId);
+      return tab?.path || 'C:\\';
+    });
+  }, [ftpManagerOpen, layoutTree, activePaneId]);
 
   useEffect(() => {
     if (!ftpManagerOpen || !isTauri()) return;
@@ -385,6 +421,161 @@ export const FtpManagerModal: React.FC = () => {
     appendLog('warn', 'Đang gửi yêu cầu dừng...');
   };
 
+  const browseProfile = useMemo(
+    () => profiles.find((p) => p.id === browseProfileId) ?? profiles[0] ?? null,
+    [profiles, browseProfileId],
+  );
+
+  const filteredBrowseEntries = useMemo(() => {
+    const q = browseSearch.trim().toLowerCase();
+    if (!q) return browseEntries;
+    return browseEntries.filter(
+      (e) =>
+        e.name.toLowerCase().includes(q) ||
+        e.full_path.toLowerCase().includes(q),
+    );
+  }, [browseEntries, browseSearch]);
+
+  const handleLoadBrowseDir = async (targetPath?: string) => {
+    if (!browseProfile || !isTauri()) return;
+    const pathToLoad = (targetPath ?? browsePathInput).trim() || '/';
+    setBrowseLoading(true);
+    try {
+      const entries = await tauriApi.ftpListDirectory(browseProfile, pathToLoad);
+      setBrowseEntries(entries);
+      setBrowsePath(pathToLoad);
+      setBrowsePathInput(pathToLoad);
+      setBrowseSelectedPaths([]);
+    } catch (err) {
+      pushToast('error', `Không tải được thư mục '${pathToLoad}': ${String(err)}`);
+    } finally {
+      setBrowseLoading(false);
+    }
+  };
+
+  const handleBrowseUp = () => {
+    const norm = browsePath.replace(/\/+$/, '') || '/';
+    if (norm === '/') return;
+    const idx = norm.lastIndexOf('/');
+    const parent = idx <= 0 ? '/' : norm.slice(0, idx);
+    handleLoadBrowseDir(parent);
+  };
+
+  const handlePickBrowseDestDir = async () => {
+    if (!isTauri()) return;
+    const dir = await openDialog({
+      title: 'Chọn thư mục lưu file tải từ FTP',
+      directory: true,
+      multiple: false,
+      defaultPath: browseDestDir || undefined,
+    });
+    if (dir && !Array.isArray(dir)) {
+      setBrowseDestDir(dir);
+    }
+  };
+
+  const handleDownloadBrowseItems = async (
+    overrideItems?: Array<{ full_path: string; is_dir: boolean }>,
+  ) => {
+    if (!browseProfile || !isTauri()) return;
+    const itemsToDownload =
+      overrideItems ??
+      browseEntries
+        .filter((e) => browseSelectedPaths.includes(e.full_path))
+        .map((e) => ({ full_path: e.full_path, is_dir: e.is_dir }));
+
+    if (itemsToDownload.length === 0) {
+      pushToast('info', 'Hãy chọn ít nhất 1 file hoặc thư mục để tải về.');
+      return;
+    }
+
+    let destDir = browseDestDir.trim();
+    if (!destDir) {
+      const picked = await openDialog({
+        title: 'Chọn thư mục lưu file tải từ FTP',
+        directory: true,
+        multiple: false,
+      });
+      if (!picked || Array.isArray(picked)) return;
+      destDir = picked;
+      setBrowseDestDir(destDir);
+    }
+
+    setBusyMode('downloading');
+    setLogsExpanded(true);
+    try {
+      const summary = await tauriApi.ftpDownloadItems(
+        browseProfile,
+        itemsToDownload,
+        destDir,
+        browseOverwrite,
+      );
+      pushToast(
+        summary.failed > 0 ? 'info' : 'success',
+        `Đã tải ${summary.downloaded}/${summary.total_files} file (Bỏ qua: ${summary.skipped}, Lỗi: ${summary.failed})`,
+      );
+      if (summary.downloaded > 0 && !summary.cancelled) {
+        triggerRefresh(summary.local_dest_dir);
+        await tauriApi.openPath(summary.local_dest_dir).catch(() => {});
+      }
+    } catch (err) {
+      pushToast('error', `Lỗi tải FTP: ${String(err)}`);
+    } finally {
+      setBusyMode('idle');
+    }
+  };
+
+  const handleDownloadSelectedCandidates = async () => {
+    if (!isTauri() || selectedCandidates.length === 0) return;
+    const picked = await openDialog({
+      title: 'Chọn thư mục lưu các file tải về (không xóa trên FTP)',
+      directory: true,
+      multiple: false,
+      defaultPath: browseDestDir || undefined,
+    });
+    if (!picked || Array.isArray(picked)) return;
+
+    setBusyMode('downloading');
+    setLogsExpanded(true);
+    let totalDownloaded = 0;
+    let totalFailed = 0;
+
+    try {
+      const byProfile = new Map<string, FtpFileCandidate[]>();
+      for (const c of selectedCandidates) {
+        const arr = byProfile.get(c.profile_id) ?? [];
+        arr.push(c);
+        byProfile.set(c.profile_id, arr);
+      }
+
+      for (const [pid, list] of byProfile.entries()) {
+        const prof = profiles.find((p) => p.id === pid);
+        if (!prof) continue;
+        const summary = await tauriApi.ftpDownloadItems(
+          prof,
+          list.map((c) => ({ full_path: c.full_path, is_dir: false })),
+          picked,
+          true,
+        );
+        totalDownloaded += summary.downloaded;
+        totalFailed += summary.failed;
+      }
+
+      pushToast(
+        totalFailed > 0 ? 'info' : 'success',
+        `Đã tải ${totalDownloaded} file về ${picked}${totalFailed > 0 ? ` (Lỗi: ${totalFailed})` : ''}`,
+      );
+      if (totalDownloaded > 0) {
+        triggerRefresh(picked);
+        await tauriApi.openPath(picked).catch(() => {});
+      }
+    } catch (err) {
+      pushToast('error', `Lỗi tải file: ${String(err)}`);
+    } finally {
+      setBusyMode('idle');
+    }
+  };
+
   const handleToggleAllCandidates = (checked: boolean) => {
     const visibleKeys = new Set(
       filteredCandidates.map((c) => `${c.profile_id}::${c.full_path}`),
@@ -561,6 +752,18 @@ export const FtpManagerModal: React.FC = () => {
           >
             <HardDriveDownload className="w-3.5 h-3.5" />
             <span>Quét & Dọn dẹp FTP</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('browse')}
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 cursor-pointer transition-colors ${
+              activeTab === 'browse'
+                ? 'border-[var(--accent)] text-[var(--accent)]'
+                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Duyệt &amp; Tải FTP</span>
           </button>
           <button
             type="button"
@@ -819,15 +1022,327 @@ export const FtpManagerModal: React.FC = () => {
                   </strong>{' '}
                   / {candidates.length} file ({selectedTotalMb.toFixed(2)} MB)
                 </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadSelectedCandidates}
+                    disabled={busyMode !== 'idle' || selectedCandidates.length === 0}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Chỉ tải về ({selectedCandidates.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteOpen(true)}
+                    disabled={busyMode !== 'idle' || selectedCandidates.length === 0}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Backup & Xóa đã chọn ({selectedCandidates.length})</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: BROWSE & DOWNLOAD */}
+          {activeTab === 'browse' && (
+            <div className="flex-1 min-h-0 flex flex-col p-4 gap-3 overflow-hidden">
+              {/* Top Navigation Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                <div className="flex flex-wrap items-center gap-2 text-xs flex-1 min-w-0">
+                  <select
+                    value={browseProfile?.id ?? ''}
+                    onChange={(e) => {
+                      setBrowseProfileId(e.target.value);
+                      setBrowseEntries([]);
+                      setBrowsePath('/');
+                      setBrowsePathInput('/');
+                      setBrowseSelectedPaths([]);
+                    }}
+                    className="px-2.5 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] max-w-[180px]"
+                  >
+                    {profiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={handleBrowseUp}
+                    disabled={!browseProfile || browseLoading || browsePath === '/'}
+                    title="Lên thư mục cha"
+                    className="p-1.5 rounded bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  </button>
+
+                  <form
+                    className="flex items-center gap-1 flex-1 min-w-[200px]"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleLoadBrowseDir();
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={browsePathInput}
+                      onChange={(e) => setBrowsePathInput(e.target.value)}
+                      placeholder="/đường/dẫn/ftp"
+                      className="flex-1 px-2.5 py-1.5 rounded font-mono text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!browseProfile || browseLoading}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${browseLoading ? 'animate-spin' : ''}`} />
+                      <span>Tải</span>
+                    </button>
+                  </form>
+                </div>
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+                  <input
+                    type="text"
+                    value={browseSearch}
+                    onChange={(e) => setBrowseSearch(e.target.value)}
+                    placeholder="Lọc tên file/folder..."
+                    className="pl-8 pr-3 py-1.5 rounded text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] w-44 focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              </div>
+
+              {/* Remote Entries Table */}
+              <div className="flex-1 min-h-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] overflow-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 z-10 bg-[var(--bg-muted)] border-b border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                    <tr>
+                      <th className="p-2 w-9 text-center">
+                        <input
+                          type="checkbox"
+                          checked={
+                            filteredBrowseEntries.length > 0 &&
+                            filteredBrowseEntries.every((e) =>
+                              browseSelectedPaths.includes(e.full_path),
+                            )
+                          }
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setBrowseSelectedPaths(
+                                filteredBrowseEntries.map((x) => x.full_path),
+                              );
+                            } else {
+                              setBrowseSelectedPaths([]);
+                            }
+                          }}
+                          className="accent-[var(--accent)] cursor-pointer"
+                        />
+                      </th>
+                      <th className="p-2">Tên File / Thư mục</th>
+                      <th className="p-2 text-right">Dung lượng</th>
+                      <th className="p-2">Ngày sửa</th>
+                      <th className="p-2 text-right">Tải nhanh</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!browseProfile ? (
+                      <tr>
+                        <td colSpan={5} className="p-10 text-center text-[var(--text-muted)]">
+                          Chưa có FTP Profile nào. Hãy tạo ở tab &quot;Cấu hình Site Profiles&quot;.
+                        </td>
+                      </tr>
+                    ) : browseLoading ? (
+                      <tr>
+                        <td colSpan={5} className="p-10 text-center text-[var(--text-muted)]">
+                          <Loader2 className="w-5 h-5 animate-spin inline mr-2 text-[var(--accent)]" />
+                          Đang tải danh sách từ {browseProfile.host}...
+                        </td>
+                      </tr>
+                    ) : filteredBrowseEntries.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="p-10 text-center text-[var(--text-muted)]">
+                          Thư mục trống hoặc chưa bấm &quot;Tải&quot; để kết nối.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredBrowseEntries.map((entry) => {
+                        const checked = browseSelectedPaths.includes(entry.full_path);
+                        return (
+                          <tr
+                            key={entry.full_path}
+                            onDoubleClick={() => {
+                              if (entry.is_dir) handleLoadBrowseDir(entry.full_path);
+                            }}
+                            className="border-b border-[var(--border-subtle)]/60 hover:bg-[var(--bg-hover)]"
+                          >
+                            <td className="p-2 text-center">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setBrowseSelectedPaths((prev) =>
+                                    prev.includes(entry.full_path)
+                                      ? prev.filter((x) => x !== entry.full_path)
+                                      : [...prev, entry.full_path],
+                                  )
+                                }
+                                className="accent-[var(--accent)] cursor-pointer"
+                              />
+                            </td>
+                            <td className="p-2">
+                              <div
+                                className={`flex items-center gap-2 ${
+                                  entry.is_dir ? 'cursor-pointer font-medium text-[var(--text-primary)]' : 'text-[var(--text-primary)]'
+                                }`}
+                                onClick={() => {
+                                  if (entry.is_dir) handleLoadBrowseDir(entry.full_path);
+                                }}
+                              >
+                                {entry.is_dir ? (
+                                  <Folder className="w-4 h-4 text-amber-400 shrink-0" />
+                                ) : (
+                                  <FileText className="w-4 h-4 text-sky-400 shrink-0" />
+                                )}
+                                <span className="truncate">{entry.name}</span>
+                              </div>
+                            </td>
+                            <td className="p-2 text-right font-mono-tabular text-[var(--text-secondary)] whitespace-nowrap">
+                              {entry.is_dir
+                                ? '—'
+                                : entry.size >= 1024 * 1024
+                                  ? `${(entry.size / (1024 * 1024)).toFixed(2)} MB`
+                                  : `${(entry.size / 1024).toFixed(1)} KB`}
+                            </td>
+                            <td className="p-2 font-mono-tabular text-[var(--text-secondary)] whitespace-nowrap">
+                              {entry.modified_display}
+                            </td>
+                            <td className="p-2 text-right">
+                              <button
+                                type="button"
+                                disabled={busyMode !== 'idle'}
+                                onClick={() =>
+                                  handleDownloadBrowseItems([
+                                    { full_path: entry.full_path, is_dir: entry.is_dir },
+                                  ])
+                                }
+                                title={`Tải ${entry.name}`}
+                                className="p-1.5 rounded bg-[var(--bg-muted)] hover:bg-[var(--bg-active)] text-sky-400 disabled:opacity-40 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Collapsible Log Panel */}
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] overflow-hidden">
                 <button
                   type="button"
-                  onClick={() => setConfirmDeleteOpen(true)}
-                  disabled={busyMode !== 'idle' || selectedCandidates.length === 0}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-40 cursor-pointer"
+                  onClick={() => setLogsExpanded((v) => !v)}
+                  className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Backup & Xóa đã chọn ({selectedCandidates.length})</span>
+                  <span className="flex items-center gap-1.5">
+                    <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>Nhật ký tải xuống ({logs.length})</span>
+                    {progress && !progress.done && (
+                      <span className="text-[11px] text-amber-400 ml-2 truncate max-w-[420px]">
+                        {progress.message}
+                      </span>
+                    )}
+                  </span>
+                  {logsExpanded ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  )}
                 </button>
+                {logsExpanded && (
+                  <div className="h-24 overflow-y-auto px-3 py-2 bg-black/25 font-mono text-[11px] space-y-0.5">
+                    {logs.length === 0 ? (
+                      <div className="text-[var(--text-muted)]">Sẵn sàng...</div>
+                    ) : (
+                      logs.map((l) => (
+                        <div
+                          key={l.id}
+                          className={
+                            l.level === 'error'
+                              ? 'text-rose-400'
+                              : l.level === 'warn'
+                                ? 'text-amber-400'
+                                : l.level === 'success'
+                                  ? 'text-emerald-400'
+                                  : 'text-[var(--text-secondary)]'
+                          }
+                        >
+                          <span className="text-[var(--text-muted)] mr-2">[{l.time}]</span>
+                          <span>{l.message}</span>
+                        </div>
+                      ))
+                    )}
+                    <div ref={logsEndRef} />
+                  </div>
+                )}
+              </div>
+
+              {/* Download Footer */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <div className="flex items-center gap-2 flex-1 min-w-[260px]">
+                  <span className="text-[var(--text-secondary)] shrink-0">Lưu vào:</span>
+                  <input
+                    type="text"
+                    value={browseDestDir}
+                    onChange={(e) => setBrowseDestDir(e.target.value)}
+                    placeholder="D:\Downloads"
+                    className="flex-1 px-2.5 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handlePickBrowseDestDir}
+                    className="px-2.5 py-1.5 rounded bg-[var(--bg-muted)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] cursor-pointer shrink-0"
+                  >
+                    Chọn...
+                  </button>
+                  <label className="flex items-center gap-1.5 text-[var(--text-secondary)] cursor-pointer shrink-0 ml-1">
+                    <input
+                      type="checkbox"
+                      checked={browseOverwrite}
+                      onChange={(e) => setBrowseOverwrite(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>Ghi đè</span>
+                  </label>
+                </div>
+
+                {busyMode === 'downloading' ? (
+                  <button
+                    type="button"
+                    onClick={handleCancelOp}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-500 cursor-pointer"
+                  >
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Dừng tải</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadBrowseItems()}
+                    disabled={busyMode !== 'idle' || browseSelectedPaths.length === 0}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--accent)] text-slate-950 hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Tải về đã chọn ({browseSelectedPaths.length})</span>
+                  </button>
+                )}
               </div>
             </div>
           )}

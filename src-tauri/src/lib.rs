@@ -235,6 +235,8 @@ pub fn run() {
             ftp_cleaner::ftp_list_folders,
             ftp_cleaner::ftp_scan_candidates,
             ftp_cleaner::ftp_execute_cleanup,
+            ftp_cleaner::ftp_list_directory,
+            ftp_cleaner::ftp_download_items,
             ftp_cleaner::ftp_cancel_op,
             app_uninstaller::list_installed_apps,
             app_uninstaller::run_app_uninstall,

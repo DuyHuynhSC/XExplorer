@@ -635,6 +635,31 @@ export interface FtpCleanupSummary {
   updated_statuses: Array<[string, string, string]>;
 }
 
+export interface FtpRemoteEntry {
+  name: string;
+  full_path: string;
+  is_dir: boolean;
+  size: number;
+  modified_ms: number;
+  modified_display: string;
+}
+
+export interface FtpDownloadItem {
+  full_path: string;
+  is_dir: boolean;
+}
+
+export interface FtpDownloadSummary {
+  total_files: number;
+  downloaded: number;
+  skipped: number;
+  failed: number;
+  total_bytes: number;
+  cancelled: boolean;
+  local_dest_dir: string;
+  errors: string[];
+}
+
 export type InstalledAppSource = 'win32' | 'uwp' | 'system_uwp';
 
 export interface InstalledAppEntry {
