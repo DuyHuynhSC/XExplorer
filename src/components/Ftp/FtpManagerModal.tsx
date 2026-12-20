@@ -233,6 +233,21 @@ export const FtpManagerModal: React.FC = () => {
     [selectedCandidates],
   );
 
+  const browseProfile = useMemo(
+    () => profiles.find((p) => p.id === browseProfileId) ?? profiles[0] ?? null,
+    [profiles, browseProfileId],
+  );
+
+  const filteredBrowseEntries = useMemo(() => {
+    const q = browseSearch.trim().toLowerCase();
+    if (!q) return browseEntries;
+    return browseEntries.filter(
+      (e) =>
+        e.name.toLowerCase().includes(q) ||
+        e.full_path.toLowerCase().includes(q),
+    );
+  }, [browseEntries, browseSearch]);
+
   if (!ftpManagerOpen) return null;
 
   const updateEditingProfile = (patch: Partial<FtpSiteProfile>) => {
@@ -420,21 +435,6 @@ export const FtpManagerModal: React.FC = () => {
     await tauriApi.ftpCancelOp().catch(() => {});
     appendLog('warn', 'Đang gửi yêu cầu dừng...');
   };
-
-  const browseProfile = useMemo(
-    () => profiles.find((p) => p.id === browseProfileId) ?? profiles[0] ?? null,
-    [profiles, browseProfileId],
-  );
-
-  const filteredBrowseEntries = useMemo(() => {
-    const q = browseSearch.trim().toLowerCase();
-    if (!q) return browseEntries;
-    return browseEntries.filter(
-      (e) =>
-        e.name.toLowerCase().includes(q) ||
-        e.full_path.toLowerCase().includes(q),
-    );
-  }, [browseEntries, browseSearch]);
 
   const handleLoadBrowseDir = async (targetPath?: string) => {
     if (!browseProfile || !isTauri()) return;
