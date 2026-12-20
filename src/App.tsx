@@ -5,6 +5,7 @@ import { BatchRenameModal } from './components/Common/BatchRenameModal';
 import { FileDragOverlay } from './components/Common/FileDragOverlay';
 import { SystemSettingsModal } from './components/Common/SystemSettingsModal';
 import { ToastContainer } from './components/Common/ToastContainer';
+import { DevKitHub } from './components/DevKit/DevKitHub';
 import { FolderDiffModal } from './components/Diff/FolderDiffModal';
 import { DiskAnalyzerModal } from './components/DiskAnalyzer/DiskAnalyzerModal';
 import { FtpManagerModal } from './components/Ftp/FtpManagerModal';
@@ -36,6 +37,7 @@ export const App: React.FC = () => {
     openUpdater,
     openFtpManager,
     openAppUninstaller,
+    openDevKit,
   } = useExplorerStore();
 
   useKeyboardShortcuts();
@@ -75,6 +77,7 @@ export const App: React.FC = () => {
         else if (action === 'updater') openUpdater();
         else if (action === 'ftp_manager') openFtpManager();
         else if (action === 'app_uninstaller') openAppUninstaller();
+        else if (action === 'devkit') openDevKit();
       })
       .then((fn) => {
         unlistenTray = fn;
@@ -95,7 +98,7 @@ export const App: React.FC = () => {
       if (unlistenTray) unlistenTray();
       if (unlistenCli) unlistenCli();
     };
-  }, [triggerRefresh, setActiveOp, openDiskAnalyzer, openUpdater, openFtpManager, openAppUninstaller]);
+  }, [triggerRefresh, setActiveOp, openDiskAnalyzer, openUpdater, openFtpManager, openAppUninstaller, openDevKit]);
 
   useEffect(() => {
     if (!initialized || !isTauri()) return;
@@ -190,6 +193,18 @@ export const App: React.FC = () => {
             }
           >
             <AppUninstallerModal embedded />
+          </div>
+        )}
+
+        {visitedViews.includes('devkit') && (
+          <div
+            className={
+              activeView === 'devkit'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <DevKitHub embedded />
           </div>
         )}
 

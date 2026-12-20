@@ -2,6 +2,7 @@ mod ai_client;
 mod app_uninstaller;
 mod archive_ops;
 mod context_menu;
+mod devkit;
 mod disk_analyzer;
 mod folder_diff;
 mod fs_ops;
@@ -98,10 +99,17 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
+            let devkit_i = MenuItem::with_id(
+                app,
+                "devkit",
+                "DevKit — Công cụ Lập trình",
+                true,
+                None::<&str>,
+            )?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Thoát hoàn toàn", true, None::<&str>)?;
 
-            let menu = Menu::with_items(app, &[&show_i, &disk_i, &updater_i, &ftp_i, &uninstaller_i, &sep, &quit_i])?;
+            let menu = Menu::with_items(app, &[&show_i, &disk_i, &updater_i, &ftp_i, &uninstaller_i, &devkit_i, &sep, &quit_i])?;
 
             let mut builder = TrayIconBuilder::new()
                 .menu(&menu)
@@ -124,6 +132,10 @@ pub fn run() {
                     "app_uninstaller" => {
                         show_and_focus_main(app);
                         let _ = app.emit("tray-action", "app_uninstaller");
+                    }
+                    "devkit" => {
+                        show_and_focus_main(app);
+                        let _ = app.emit("tray-action", "devkit");
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -243,6 +255,20 @@ pub fn run() {
             app_uninstaller::scan_app_leftovers,
             app_uninstaller::clean_app_leftovers,
             app_uninstaller::cancel_uninstall_op,
+            devkit::devkit_load_env,
+            devkit::devkit_save_env,
+            devkit::devkit_list_env_backups,
+            devkit::devkit_restore_env_backup,
+            devkit::devkit_list_ports,
+            devkit::devkit_kill_port_process,
+            devkit::devkit_read_hosts,
+            devkit::devkit_save_hosts,
+            devkit::devkit_list_hosts_backups,
+            devkit::devkit_restore_hosts_backup,
+            devkit::devkit_hash_text,
+            devkit::devkit_hash_file,
+            devkit::devkit_read_text_file,
+            devkit::devkit_write_text_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running XExplorer");

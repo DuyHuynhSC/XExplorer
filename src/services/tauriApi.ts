@@ -7,6 +7,7 @@ import type {
   AiStreamChunk,
   AppUpdatesReport,
   AppUpgradeProgress,
+  BackupFileInfo,
   BatchRenameEntry,
   BatchRenameResult,
   CleanupCategory,
@@ -20,6 +21,9 @@ import type {
   DiskAnalysisReport,
   DriverReport,
   DriveInfo,
+  EnvSaveResult,
+  EnvSnapshot,
+  EnvVarChange,
   FileEntry,
   FileDiffResult,
   FileOpProgress,
@@ -38,9 +42,13 @@ import type {
   FtpProgressEvent,
   FtpRemoteEntry,
   FtpSiteProfile,
+  HashResult,
+  HostsFileData,
+  HostsSaveResult,
   InstalledAppEntry,
   LeftoverItem,
   OfficePreview,
+  PortEntry,
   QuickAccessItem,
   SearchBatchPayload,
   SyncDiffItem,
@@ -387,4 +395,38 @@ export const tauriApi = {
     cb: (payload: UninstallProgressEvent) => void,
   ): Promise<UnlistenFn> =>
     listen<UninstallProgressEvent>('uninstall-progress', (e) => cb(e.payload)),
+
+  devkitLoadEnv: () => invoke<EnvSnapshot>('devkit_load_env'),
+
+  devkitSaveEnv: (scope: 'user' | 'system', changes: EnvVarChange[]) =>
+    invoke<EnvSaveResult>('devkit_save_env', { scope, changes }),
+
+  devkitListEnvBackups: () => invoke<BackupFileInfo[]>('devkit_list_env_backups'),
+
+  devkitRestoreEnvBackup: (backupPath: string) =>
+    invoke<EnvSaveResult>('devkit_restore_env_backup', { backupPath }),
+
+  devkitListPorts: () => invoke<PortEntry[]>('devkit_list_ports'),
+
+  devkitKillPortProcess: (pid: number, killTree: boolean) =>
+    invoke<string>('devkit_kill_port_process', { pid, killTree }),
+
+  devkitReadHosts: () => invoke<HostsFileData>('devkit_read_hosts'),
+
+  devkitSaveHosts: (rawContent: string) =>
+    invoke<HostsSaveResult>('devkit_save_hosts', { rawContent }),
+
+  devkitListHostsBackups: () => invoke<BackupFileInfo[]>('devkit_list_hosts_backups'),
+
+  devkitRestoreHostsBackup: (backupPath: string) =>
+    invoke<HostsSaveResult>('devkit_restore_hosts_backup', { backupPath }),
+
+  devkitHashText: (text: string) => invoke<HashResult>('devkit_hash_text', { text }),
+
+  devkitHashFile: (path: string) => invoke<HashResult>('devkit_hash_file', { path }),
+
+  devkitReadTextFile: (path: string) => invoke<string>('devkit_read_text_file', { path }),
+
+  devkitWriteTextFile: (path: string, content: string) =>
+    invoke<void>('devkit_write_text_file', { path, content }),
 };

@@ -184,6 +184,7 @@ interface ExplorerStore {
   systemSettingsOpen: boolean;
   ftpManagerOpen: boolean;
   appUninstallerOpen: boolean;
+  devKitOpen: boolean;
   folderDiffOpen: boolean;
   activeView: AppView;
   visitedViews: AppView[];
@@ -298,6 +299,8 @@ interface ExplorerStore {
   closeFtpManager: () => void;
   openAppUninstaller: () => void;
   closeAppUninstaller: () => void;
+  openDevKit: () => void;
+  closeDevKit: () => void;
   closeSystemSettings: () => void;
   openFolderDiff: (left?: string, right?: string, options?: { autoRun?: boolean }) => void;
   closeFolderDiff: () => void;
@@ -411,6 +414,7 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     systemSettingsOpen: false,
     ftpManagerOpen: false,
     appUninstallerOpen: false,
+    devKitOpen: false,
     folderDiffOpen: false,
     activeView: 'explorer',
     visitedViews: ['explorer'],
@@ -1574,6 +1578,23 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
       }));
     },
 
+    openDevKit: () => {
+      set((s) => ({
+        devKitOpen: true,
+        activeView: 'devkit',
+        visitedViews: s.visitedViews.includes('devkit')
+          ? s.visitedViews
+          : [...s.visitedViews, 'devkit'],
+      }));
+    },
+
+    closeDevKit: () => {
+      set((s) => ({
+        devKitOpen: false,
+        activeView: s.activeView === 'devkit' ? 'explorer' : s.activeView,
+      }));
+    },
+
     setActiveView: (view) => {
       if (view === 'folder_diff') {
         const s = get();
@@ -1591,6 +1612,7 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
         ...(view === 'disk_analyzer' ? { diskAnalyzerOpen: true } : {}),
         ...(view === 'updater' ? { updaterOpen: true } : {}),
         ...(view === 'uninstaller' ? { appUninstallerOpen: true } : {}),
+        ...(view === 'devkit' ? { devKitOpen: true } : {}),
         ...(view === 'settings' ? { systemSettingsOpen: true } : {}),
         ...(view === 'folder_diff' ? { folderDiffOpen: true } : {}),
       }));

@@ -12,6 +12,7 @@ import {
   Server,
   Settings,
   Sun,
+  Terminal,
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
@@ -67,6 +68,13 @@ const TOP_NAV_ITEMS: NavItem[] = [
     fullLabel: 'Gỡ Cài đặt (Deep Clean)',
     icon: <PackageX className="w-[18px] h-[18px] text-rose-400" />,
     iconBg: 'bg-rose-500/12',
+  },
+  {
+    id: 'devkit',
+    shortLabel: 'DevKit',
+    fullLabel: 'DevKit — Công cụ Dev',
+    icon: <Terminal className="w-[18px] h-[18px] text-cyan-400" />,
+    iconBg: 'bg-cyan-500/12',
   },
 ];
 

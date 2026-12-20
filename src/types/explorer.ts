@@ -669,6 +669,7 @@ export type AppView =
   | 'disk_analyzer'
   | 'updater'
   | 'uninstaller'
+  | 'devkit'
   | 'settings';
 
 export interface InstalledAppEntry {
@@ -717,4 +718,91 @@ export interface DeepCleanSummary {
   cancelled: boolean;
   reg_backup_path: string | null;
   errors: string[];
+}
+
+// ── DevKit Hub ──────────────────────────────────────────────────────
+
+export interface EnvVarEntry {
+  name: string;
+  value: string;
+  scope: 'user' | 'system' | string;
+  is_expand_sz: boolean;
+}
+
+export interface EnvPathItem {
+  raw: string;
+  expanded: string;
+  exists: boolean;
+  is_duplicate: boolean;
+}
+
+export interface EnvSnapshot {
+  user_vars: EnvVarEntry[];
+  system_vars: EnvVarEntry[];
+  user_path_items: EnvPathItem[];
+  system_path_items: EnvPathItem[];
+}
+
+export interface EnvVarChange {
+  name: string;
+  value: string | null;
+  is_expand_sz: boolean;
+}
+
+export interface EnvSaveResult {
+  scope: string;
+  updated: number;
+  deleted: number;
+  backup_path: string;
+  broadcasted: boolean;
+  message: string;
+}
+
+export interface BackupFileInfo {
+  name: string;
+  path: string;
+  modified_display: string;
+  size_bytes: number;
+}
+
+export interface PortEntry {
+  protocol: string;
+  local_address: string;
+  local_port: number;
+  remote_address: string;
+  state: string;
+  pid: number;
+  process_name: string;
+  executable_path: string;
+  command_line: string;
+  is_protected: boolean;
+}
+
+export interface HostsEntry {
+  id: string;
+  enabled: boolean;
+  ip: string;
+  hostnames: string;
+  comment: string;
+  line_number: number;
+}
+
+export interface HostsFileData {
+  file_path: string;
+  raw_content: string;
+  entries: HostsEntry[];
+}
+
+export interface HostsSaveResult {
+  backup_path: string;
+  dns_flushed: boolean;
+  message: string;
+}
+
+export interface HashResult {
+  md5: string;
+  sha1: string;
+  sha256: string;
+  sha512: string;
+  byte_length: number;
 }

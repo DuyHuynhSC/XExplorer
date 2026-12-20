@@ -639,3 +639,101 @@ pub struct DeepCleanSummary {
     pub reg_backup_path: Option<String>,
     pub errors: Vec<String>,
 }
+
+// ── DevKit Hub ──────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvVarEntry {
+    pub name: String,
+    pub value: String,
+    pub scope: String, // "user" | "system"
+    pub is_expand_sz: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvPathItem {
+    pub raw: String,
+    pub expanded: String,
+    pub exists: bool,
+    pub is_duplicate: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvSnapshot {
+    pub user_vars: Vec<EnvVarEntry>,
+    pub system_vars: Vec<EnvVarEntry>,
+    pub user_path_items: Vec<EnvPathItem>,
+    pub system_path_items: Vec<EnvPathItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvVarChange {
+    pub name: String,
+    pub value: Option<String>,
+    pub is_expand_sz: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvSaveResult {
+    pub scope: String,
+    pub updated: usize,
+    pub deleted: usize,
+    pub backup_path: String,
+    pub broadcasted: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupFileInfo {
+    pub name: String,
+    pub path: String,
+    pub modified_display: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortEntry {
+    pub protocol: String,
+    pub local_address: String,
+    pub local_port: u16,
+    pub remote_address: String,
+    pub state: String,
+    pub pid: u32,
+    pub process_name: String,
+    pub executable_path: String,
+    pub command_line: String,
+    pub is_protected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostsEntry {
+    pub id: String,
+    pub enabled: bool,
+    pub ip: String,
+    pub hostnames: String,
+    pub comment: String,
+    pub line_number: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostsFileData {
+    pub file_path: String,
+    pub raw_content: String,
+    pub entries: Vec<HostsEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostsSaveResult {
+    pub backup_path: String,
+    pub dns_flushed: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HashResult {
+    pub md5: String,
+    pub sha1: String,
+    pub sha256: String,
+    pub sha512: String,
+    pub byte_length: u64,
+}
