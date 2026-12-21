@@ -309,7 +309,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
     null;
 
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bg-base)] text-[var(--text-primary)] overflow-hidden">
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden">
       {/* Top Header Bar */}
       <header className="shrink-0 px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -332,7 +332,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                 setWorkspacePath(found.linked_workspace_path);
               }
             }}
-            className="px-2 py-1 rounded-md text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+            className="px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
           >
             {profiles.length === 0 && <option value="">(Chưa có Profile)</option>}
             {profiles.map((p) => (
@@ -361,7 +361,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                 fetchIssues(activeProfile, pid, filters, searchText, selectedQueryId, 0);
               }
             }}
-            className="max-w-[200px] px-2 py-1 rounded-md text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+            className="max-w-[200px] px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
           >
             <option value="">Tất cả Projects</option>
             {(metadata?.projects ?? []).map((p) => (
@@ -374,7 +374,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
 
         {/* Right: Workspace context + AI Model + Batch Triage */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--bg-base)] border border-[var(--border-subtle)]">
+          <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--bg-app)] border border-[var(--border-subtle)]">
             <input
               type="checkbox"
               checked={useWorkspace}
@@ -411,7 +411,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
             type="button"
             onClick={openAiSettings}
             title="Cấu hình AI Model"
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <Cpu className="w-3.5 h-3.5 text-violet-400" />
             <span className="max-w-[120px] truncate">
@@ -512,7 +512,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
                     placeholder="Tìm tiêu đề hoặc #ID..."
-                    className="w-full pl-8 pr-2 py-1 rounded-md text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full pl-8 pr-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
                 <button
@@ -575,7 +575,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                             >
                               {it.tracker?.name ?? 'Issue'}
                             </span>
-                            <span className="px-1.5 py-0.2 rounded text-[10px] bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-secondary)] truncate">
+                            <span className="px-1.5 py-0.2 rounded text-[10px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)] truncate">
                               {it.status?.name ?? '-'}
                             </span>
                           </div>
@@ -762,7 +762,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                               key={r.id}
                               type="button"
                               onClick={() => handleSelectIssue(targetId)}
-                              className="px-2 py-1 rounded-md text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] hover:border-[var(--accent)] cursor-pointer"
+                              className="px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] hover:border-[var(--accent)] cursor-pointer"
                             >
                               <span className="text-[var(--text-muted)] mr-1">{r.relation_type}</span>
                               <span className="font-mono text-[var(--accent)]">#{targetId}</span>
@@ -788,7 +788,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                               key={att.id}
                               type="button"
                               onClick={() => handleOpenAttachment(att)}
-                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[var(--bg-base)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-left cursor-pointer"
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[var(--bg-app)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-left cursor-pointer"
                             >
                               <div className="flex items-center gap-2 min-w-0">
                                 {isImg ? (

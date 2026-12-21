@@ -2,6 +2,7 @@
 
 :root,
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg-app: #0F172A;
   --bg-surface: #1B2336;
   --bg-elevated: #141C2E;
@@ -27,6 +28,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg-app: #F8FAFC;
   --bg-surface: #FFFFFF;
   --bg-elevated: #F1F5F9;
@@ -53,6 +55,17 @@
 
 * {
   box-sizing: border-box;
+}
+
+select {
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+}
+
+select option,
+select optgroup {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 html {

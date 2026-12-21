@@ -213,7 +213,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
                 onSelectSavedQuery(e.target.value ? Number(e.target.value) : null)
               }
               title="Redmine Saved Queries"
-              className="px-2 py-1 rounded-md text-[11px] bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+              className="px-2 py-1 rounded-md text-[11px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
             >
               <option value="">-- Redmine Queries --</option>
               {metadata?.queries.map((q) => (
@@ -233,7 +233,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
                   const found = presets.find((p) => p.id === e.target.value);
                   if (found) onSelectPreset(found);
                 }}
-                className="px-2 py-1 rounded-md text-[11px] bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                className="px-2 py-1 rounded-md text-[11px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
               >
                 <option value="">-- Filter Presets ({presets.length}) --</option>
                 {presets.map((p) => (
@@ -252,7 +252,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
           <select
             value=""
             onChange={(e) => handleAddField(e.target.value)}
-            className="min-w-[180px] px-2 py-1 rounded-md text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+            className="min-w-[180px] px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
           >
             <option value="">-- Chọn trường lọc --</option>
             <optgroup label="Standard Fields">
@@ -278,7 +278,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
       {customCfInputOpen && (
         <form
           onSubmit={handleAddManualCf}
-          className="mt-2 flex items-center gap-2 p-2 rounded-lg bg-[var(--bg-base)] border border-[var(--border-subtle)]"
+          className="mt-2 flex items-center gap-2 p-2 rounded-lg bg-[var(--bg-app)] border border-[var(--border-subtle)]"
         >
           <span className="text-[11px] text-[var(--text-secondary)]">
             Nhập số ID Custom Field (vd: 12 cho cf_12):
@@ -352,7 +352,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
                       values: nextOpDef?.needsValue ? rule.values : [],
                     });
                   }}
-                  className="w-32 px-2 py-1 rounded-md text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                  className="w-32 px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                 >
                   {operators.map((op) => (
                     <option key={op.value} value={op.value}>
@@ -375,7 +375,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
                               updateRule(rule.id, { values: [e.target.value] })
                             }
                             placeholder="Chọn hoặc nhập giá trị..."
-                            className="w-52 px-2 py-1 rounded-md text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                            className="w-52 px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                           />
                           <datalist id={datalistId}>
                             {options.map((opt) => (
@@ -389,7 +389,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
                           onChange={(e) =>
                             updateRule(rule.id, { values: [e.target.value] })
                           }
-                          className="w-52 px-2 py-1 rounded-md text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                          className="w-52 px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                         >
                           <option value="">-- Chọn giá trị --</option>
                           {options.map((opt) => (
@@ -416,7 +416,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
                               className={`px-2 py-0.5 rounded-full text-[11px] border cursor-pointer ${
                                 active
                                   ? 'bg-[var(--accent)]/20 border-[var(--accent)] text-[var(--text-primary)] font-medium'
-                                  : 'bg-[var(--bg-base)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                  : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                               }`}
                             >
                               {opt.label}
@@ -434,7 +434,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
                         placeholder={
                           def.kind === 'date' ? 'YYYY-MM-DD' : 'Nhập giá trị lọc...'
                         }
-                        className="w-52 px-2 py-1 rounded-md text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                        className="w-52 px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                       />
                     )}
 
@@ -511,7 +511,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
                     value={presetName}
                     onChange={(e) => setPresetName(e.target.value)}
                     placeholder="Tên preset..."
-                    className="w-36 px-2 py-1 rounded text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                    className="w-36 px-2 py-1 rounded text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                   />
                   <button
                     type="button"
@@ -542,7 +542,7 @@ export const RedmineFilterBuilder: React.FC<RedmineFilterBuilderProps> = ({
                 {presets.slice(0, 4).map((p) => (
                   <span
                     key={p.id}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
                   >
                     <button
                       type="button"

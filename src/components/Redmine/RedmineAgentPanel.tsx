@@ -310,7 +310,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
             <button
               type="button"
               onClick={() => setViewScope('issue')}
-              className="px-2 py-1 rounded text-[11px] bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="px-2 py-1 rounded text-[11px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               Về #{selectedIssue.id}
             </button>
@@ -335,7 +335,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
 
       {/* Quick Action Modes */}
       {selectedIssue && viewScope === 'issue' && (
-        <div className="px-3 py-2 border-b border-[var(--border-subtle)] grid grid-cols-2 gap-1.5 shrink-0 bg-[var(--bg-base)]/40">
+        <div className="px-3 py-2 border-b border-[var(--border-subtle)] grid grid-cols-2 gap-1.5 shrink-0 bg-[var(--bg-app)]/40">
           <button
             type="button"
             disabled={currentSession.running}
@@ -388,7 +388,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
 
         {/* Agent Trace Timeline */}
         {currentSession.trace.length > 0 && (
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)]/60 overflow-hidden">
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)]/60 overflow-hidden">
             <button
               type="button"
               onClick={() => setTraceOpen((v) => !v)}
@@ -452,7 +452,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
             className={`rounded-lg p-2.5 text-xs ${
               msg.role === 'user'
                 ? 'bg-[var(--accent)]/12 border border-[var(--accent)]/25 text-[var(--text-primary)] ml-4'
-                : 'bg-[var(--bg-base)] border border-[var(--border-subtle)]'
+                : 'bg-[var(--bg-app)] border border-[var(--border-subtle)]'
             }`}
           >
             {msg.role === 'assistant' ? (
@@ -492,7 +492,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
 
         {/* Streaming output */}
         {currentSession.streamingText && (
-          <div className="rounded-lg p-2.5 bg-[var(--bg-base)] border border-[var(--border-subtle)] text-xs">
+          <div className="rounded-lg p-2.5 bg-[var(--bg-app)] border border-[var(--border-subtle)] text-xs">
             <MarkdownPreview
               content={currentSession.streamingText}
               filePath={workspaceRoot ? `${workspaceRoot}/README.md` : 'redmine-agent.md'}
@@ -511,7 +511,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
       {/* Chat input */}
       <form
         onSubmit={handleSendChat}
-        className="p-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-base)]/50 shrink-0"
+        className="p-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/50 shrink-0"
       >
         <div className="flex items-center gap-1.5">
           <input
@@ -524,7 +524,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
                 ? 'Hỏi tiếp AI (đã kết nối source code)...'
                 : 'Hỏi tiếp AI về issue này...'
             }
-            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50"
+            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50"
           />
           {currentSession.running ? (
             <button

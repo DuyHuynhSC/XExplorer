@@ -168,7 +168,7 @@ export const RedmineProfileModal: React.FC<RedmineProfileModalProps> = ({
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* Left profile list */}
-          <div className="w-56 shrink-0 border-r border-[var(--border-subtle)] p-2.5 flex flex-col gap-2 bg-[var(--bg-base)]/40 overflow-y-auto">
+          <div className="w-56 shrink-0 border-r border-[var(--border-subtle)] p-2.5 flex flex-col gap-2 bg-[var(--bg-app)]/40 overflow-y-auto">
             <button
               type="button"
               onClick={handleCreateNew}
@@ -214,7 +214,7 @@ export const RedmineProfileModal: React.FC<RedmineProfileModalProps> = ({
                   value={draft.name}
                   onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                   placeholder="vd: Redmine Dự án A"
-                  className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
 
@@ -227,7 +227,7 @@ export const RedmineProfileModal: React.FC<RedmineProfileModalProps> = ({
                   value={draft.base_url}
                   onChange={(e) => setDraft((d) => ({ ...d, base_url: e.target.value }))}
                   placeholder="https://redmine.company.com"
-                  className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
             </div>
@@ -264,7 +264,7 @@ export const RedmineProfileModal: React.FC<RedmineProfileModalProps> = ({
                   value={draft.api_key}
                   onChange={(e) => setDraft((d) => ({ ...d, api_key: e.target.value }))}
                   placeholder="Nhập X-Redmine-API-Key..."
-                  className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
             ) : (
@@ -277,7 +277,7 @@ export const RedmineProfileModal: React.FC<RedmineProfileModalProps> = ({
                     type="text"
                     value={draft.username}
                     onChange={(e) => setDraft((d) => ({ ...d, username: e.target.value }))}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
                 <div>
@@ -288,7 +288,7 @@ export const RedmineProfileModal: React.FC<RedmineProfileModalProps> = ({
                     type="password"
                     value={draft.password}
                     onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
               </div>
@@ -306,7 +306,7 @@ export const RedmineProfileModal: React.FC<RedmineProfileModalProps> = ({
                     setDraft((d) => ({ ...d, default_project_id: e.target.value }))
                   }
                   placeholder="vd: core-app hoặc 12"
-                  className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
 
@@ -322,7 +322,7 @@ export const RedmineProfileModal: React.FC<RedmineProfileModalProps> = ({
                       setDraft((d) => ({ ...d, linked_workspace_path: e.target.value }))
                     }
                     placeholder="C:\SourceCode\..."
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                   />
                   <button
                     type="button"
@@ -352,7 +352,7 @@ export const RedmineProfileModal: React.FC<RedmineProfileModalProps> = ({
                     onChange={(e) =>
                       setDraft((d) => ({ ...d, proxy_mode: e.target.value as AiProxyMode }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                    className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                   >
                     <option value="system">Theo hệ thống (System Proxy)</option>
                     <option value="direct">Bỏ qua Proxy (Kết nối trực tiếp)</option>
@@ -370,7 +370,7 @@ export const RedmineProfileModal: React.FC<RedmineProfileModalProps> = ({
                       value={draft.proxy_url}
                       onChange={(e) => setDraft((d) => ({ ...d, proxy_url: e.target.value }))}
                       placeholder="http://127.0.0.1:8080"
-                      className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                      className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                     />
                   </div>
                 )}
