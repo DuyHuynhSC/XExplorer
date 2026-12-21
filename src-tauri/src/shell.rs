@@ -1,5 +1,10 @@
 use std::process::Command;
 
+fn is_external_url(path: &str) -> bool {
+    let lower = path.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
+}
+
 #[tauri::command]
 pub async fn open_path(path: String) -> Result<(), String> {
     #[cfg(windows)]
@@ -14,16 +19,30 @@ pub async fn open_path(path: String) -> Result<(), String> {
             use windows::Win32::UI::Shell::ShellExecuteW;
             use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+            let is_url = is_external_url(&path);
             let p = Path::new(&path);
-            if !p.exists() {
+            if !is_url && !p.exists() {
                 return Err(format!("Tệp không tồn tại: {}", path));
             }
 
-            let file_w = crate::util::to_wide(&path);
-            let dir_w: Option<Vec<u16>> = p
-                .parent()
-                .filter(|d| !d.as_os_str().is_empty())
-                .map(|d| crate::util::to_wide(d));
+            let verb_w: Option<Vec<u16>> = if is_url {
+                Some(crate::util::to_wide("open"))
+            } else {
+                None
+            };
+            let verb_pcwstr = match &verb_w {
+                Some(v) => PCWSTR(v.as_ptr()),
+                None => PCWSTR::null(),
+            };
+
+            let file_w = crate::util::to_wide(path.trim());
+            let dir_w: Option<Vec<u16>> = if is_url {
+                None
+            } else {
+                p.parent()
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .map(|d| crate::util::to_wide(d))
+            };
             let dir_pcwstr = match &dir_w {
                 Some(v) => PCWSTR(v.as_ptr()),
                 None => PCWSTR::null(),
@@ -35,7 +54,7 @@ pub async fn open_path(path: String) -> Result<(), String> {
             let res = unsafe {
                 ShellExecuteW(
                     HWND::default(),
-                    PCWSTR::null(),
+                    verb_pcwstr,
                     PCWSTR(file_w.as_ptr()),
                     PCWSTR::null(),
                     dir_pcwstr,
@@ -139,5 +158,19 @@ pub fn show_properties(path: String) -> Result<(), String> {
     {
         let _ = path;
         Err("Chỉ hỗ trợ Windows".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_external_url() {
+        assert!(is_external_url("https://redmine.local/issues/123"));
+        assert!(is_external_url("  HTTP://example.com/a "));
+        assert!(is_external_url("mailto:dev@example.com"));
+        assert!(!is_external_url("C:\\SourceCode\\XExplorer"));
+        assert!(!is_external_url("\\\\server\\share\\file.txt"));
     }
 }
