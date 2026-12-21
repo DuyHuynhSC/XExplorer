@@ -41,7 +41,8 @@ export const AiSettingsModal: React.FC<{ embedded?: boolean }> = ({
     aiSettingsOpen,
     closeAiSettings,
     aiConfig,
-    setAiConfig,
+    aiProviderConfigs,
+    saveAiProviderConfigs,
     aiProfiles,
     activeAiProfileId,
     saveAiProfile,
@@ -50,6 +51,7 @@ export const AiSettingsModal: React.FC<{ embedded?: boolean }> = ({
     pushToast,
   } = useExplorerStore();
 
+  const [providerDrafts, setProviderDrafts] = useState<Record<AiProvider, AiConfig>>(aiProviderConfigs);
   const [draft, setDraft] = useState<AiConfig>(aiConfig);
   const [models, setModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -59,23 +61,31 @@ export const AiSettingsModal: React.FC<{ embedded?: boolean }> = ({
 
   useEffect(() => {
     if (embedded || aiSettingsOpen) {
+      setProviderDrafts({
+        ...aiProviderConfigs,
+        [aiConfig.provider]: { ...aiConfig },
+      });
       setDraft(aiConfig);
       setTestResult(null);
       setModels([]);
     }
-  }, [embedded, aiSettingsOpen, aiConfig]);
+  }, [embedded, aiSettingsOpen, aiConfig, aiProviderConfigs]);
 
   if (!embedded && !aiSettingsOpen) return null;
 
   const handleSwitchProvider = (nextProvider: AiProvider) => {
-    const knownDefaultUrls = Object.values(PROVIDER_DEFAULTS).map((p) => p.baseUrl);
-    const shouldReplaceUrl =
-      !draft.base_url.trim() || knownDefaultUrls.includes(draft.base_url.trim());
-    setDraft((d) => ({
-      ...d,
+    if (nextProvider === draft.provider) return;
+    const updatedDrafts: Record<AiProvider, AiConfig> = {
+      ...providerDrafts,
+      [draft.provider]: { ...draft },
+    };
+    setProviderDrafts(updatedDrafts);
+    const target = updatedDrafts[nextProvider] ?? {
+      ...draft,
       provider: nextProvider,
-      base_url: shouldReplaceUrl ? PROVIDER_DEFAULTS[nextProvider].baseUrl : d.base_url,
-    }));
+      base_url: PROVIDER_DEFAULTS[nextProvider].baseUrl,
+    };
+    setDraft({ ...target, provider: nextProvider });
     setModels([]);
     setTestResult(null);
   };
@@ -113,8 +123,13 @@ export const AiSettingsModal: React.FC<{ embedded?: boolean }> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    setAiConfig(draft);
-    pushToast('success', 'Đã lưu cấu hình AI');
+    const nextDrafts: Record<AiProvider, AiConfig> = {
+      ...providerDrafts,
+      [draft.provider]: { ...draft },
+    };
+    setProviderDrafts(nextDrafts);
+    saveAiProviderConfigs(nextDrafts, draft.provider);
+    pushToast('success', 'Đã lưu cấu hình AI cho các nhà cung cấp');
     if (!embedded) {
       closeAiSettings();
     }
@@ -234,20 +249,29 @@ export const AiSettingsModal: React.FC<{ embedded?: boolean }> = ({
               Nhà cung cấp AI (Provider)
             </label>
             <div className="grid grid-cols-3 gap-1.5">
-              {(Object.keys(PROVIDER_DEFAULTS) as AiProvider[]).map((prov) => (
-                <button
-                  key={prov}
-                  type="button"
-                  onClick={() => handleSwitchProvider(prov)}
-                  className={`py-1.5 px-2 rounded text-[0.6875rem] font-medium border cursor-pointer transition-colors ${
-                    draft.provider === prov
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-                      : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {PROVIDER_DEFAULTS[prov].label}
-                </button>
-              ))}
+              {(Object.keys(PROVIDER_DEFAULTS) as AiProvider[]).map((prov) => {
+                const cfg = prov === draft.provider ? draft : providerDrafts[prov];
+                const configured = Boolean(cfg?.model?.trim());
+                return (
+                  <button
+                    key={prov}
+                    type="button"
+                    onClick={() => handleSwitchProvider(prov)}
+                    className={`py-1.5 px-2 rounded text-[0.6875rem] font-medium border cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
+                      draft.provider === prov
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                        : 'bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        configured ? 'bg-emerald-500' : 'bg-[var(--border-strong)]'
+                      }`}
+                    />
+                    <span>{PROVIDER_DEFAULTS[prov].label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

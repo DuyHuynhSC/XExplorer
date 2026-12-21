@@ -59,6 +59,11 @@ import { RedmineProfileModal } from './RedmineProfileModal';
 
 export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
   const aiConfig = useExplorerStore((s) => s.aiConfig);
+  const aiProviderConfigs = useExplorerStore((s) => s.aiProviderConfigs);
+  const aiProfiles = useExplorerStore((s) => s.aiProfiles);
+  const activeAiProfileId = useExplorerStore((s) => s.activeAiProfileId);
+  const switchAiProvider = useExplorerStore((s) => s.switchAiProvider);
+  const selectAiProfile = useExplorerStore((s) => s.selectAiProfile);
   const openAiSettings = useExplorerStore((s) => s.openAiSettings);
   const pushToast = useExplorerStore((s) => s.pushToast);
 
@@ -661,17 +666,56 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={openAiSettings}
-            title="Cấu hình AI Model"
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            <Cpu className="w-3.5 h-3.5 text-violet-400" />
-            <span className="max-w-[120px] truncate">
-              {aiConfig.model || 'Chọn AI Model'}
-            </span>
-          </button>
+          <div className="flex items-center gap-1">
+            <select
+              value={
+                activeAiProfileId
+                  ? `profile:${activeAiProfileId}`
+                  : `provider:${aiConfig.provider}`
+              }
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val.startsWith('profile:')) {
+                  selectAiProfile(val.slice('profile:'.length));
+                } else if (val.startsWith('provider:')) {
+                  switchAiProvider(
+                    val.slice('provider:'.length) as 'openai_compatible' | 'gemini' | 'claude',
+                  );
+                }
+              }}
+              title="Chuyển nhanh Nhà cung cấp AI hoặc AI Profile"
+              className="max-w-[200px] px-2 py-1 rounded-md text-[11px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+            >
+              <optgroup label="Nhà cung cấp (Providers)">
+                <option value="provider:openai_compatible">
+                  Local / OpenAI ({aiProviderConfigs.openai_compatible.model || 'chưa đặt model'})
+                </option>
+                <option value="provider:gemini">
+                  Google Gemini ({aiProviderConfigs.gemini.model || 'chưa đặt model'})
+                </option>
+                <option value="provider:claude">
+                  Anthropic Claude ({aiProviderConfigs.claude.model || 'chưa đặt model'})
+                </option>
+              </optgroup>
+              {aiProfiles.length > 0 && (
+                <optgroup label="AI Profiles đã lưu">
+                  {aiProfiles.map((p) => (
+                    <option key={p.id} value={`profile:${p.id}`}>
+                      {p.name} ({p.config.model || p.config.provider})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+            <button
+              type="button"
+              onClick={openAiSettings}
+              title="Cấu hình chi tiết AI (Base URL, API Key, Model, Proxy)"
+              className="p-1.5 rounded-md bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <Cpu className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
+            </button>
+          </div>
 
           <div className="flex items-center gap-1.5">
             <button

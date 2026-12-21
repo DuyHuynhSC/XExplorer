@@ -3,6 +3,7 @@ import { tauriApi, isTauri } from '../services/tauriApi';
 import type {
   AiConfig,
   AiProfile,
+  AiProvider,
   AppView,
   ClipboardState,
   ColumnWidths,
@@ -121,6 +122,34 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   ignore_tls_errors: false,
 };
 
+export const DEFAULT_AI_PROVIDER_CONFIGS: Record<AiProvider, AiConfig> = {
+  openai_compatible: {
+    ...DEFAULT_AI_CONFIG,
+    provider: 'openai_compatible',
+    base_url: 'http://localhost:11434/v1',
+  },
+  gemini: {
+    ...DEFAULT_AI_CONFIG,
+    provider: 'gemini',
+    base_url: 'https://generativelanguage.googleapis.com/v1beta',
+    proxy_mode: 'system',
+  },
+  claude: {
+    ...DEFAULT_AI_CONFIG,
+    provider: 'claude',
+    base_url: 'https://api.anthropic.com/v1',
+    proxy_mode: 'system',
+  },
+};
+
+function cloneDefaultProviderConfigs(): Record<AiProvider, AiConfig> {
+  return {
+    openai_compatible: { ...DEFAULT_AI_PROVIDER_CONFIGS.openai_compatible },
+    gemini: { ...DEFAULT_AI_PROVIDER_CONFIGS.gemini },
+    claude: { ...DEFAULT_AI_PROVIDER_CONFIGS.claude },
+  };
+}
+
 export const DEFAULT_COLUMN_WIDTHS: ColumnWidths = {
   extension: 68,
   size: 100,
@@ -176,6 +205,7 @@ interface ExplorerStore {
   diskAnalyzerPath: string;
   updaterOpen: boolean;
   aiConfig: AiConfig;
+  aiProviderConfigs: Record<AiProvider, AiConfig>;
   aiProfiles: AiProfile[];
   activeAiProfileId: string | null;
   aiSettingsOpen: boolean;
@@ -294,6 +324,8 @@ interface ExplorerStore {
   openUpdater: () => void;
   closeUpdater: () => void;
   setAiConfig: (partial: Partial<AiConfig>) => void;
+  switchAiProvider: (provider: AiProvider) => void;
+  saveAiProviderConfigs: (configs: Record<AiProvider, AiConfig>, activeProvider: AiProvider) => void;
   saveAiProfile: (name: string, config: AiConfig) => void;
   selectAiProfile: (id: string) => void;
   deleteAiProfile: (id: string) => void;
@@ -421,6 +453,7 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     diskAnalyzerPath: 'C:\\',
     updaterOpen: false,
     aiConfig: { ...DEFAULT_AI_CONFIG },
+    aiProviderConfigs: cloneDefaultProviderConfigs(),
     aiProfiles: [],
     activeAiProfileId: null,
     aiSettingsOpen: false,
@@ -468,6 +501,7 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
             diffHistoryRaw,
             diffIgnoreRaw,
             networkHostsRaw,
+            providerConfigsRaw,
           ] = await Promise.all([
             tauriApi.loadAppData('session'),
             tauriApi.loadAppData('workspaces'),
@@ -480,6 +514,7 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
             tauriApi.loadAppData('diff_history'),
             tauriApi.loadAppData('diff_ignore_patterns'),
             tauriApi.loadAppData('network_hosts'),
+            tauriApi.loadAppData('ai_provider_configs'),
           ]);
 
           set((s) => {
@@ -571,14 +606,36 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
                 // Ignore
               }
             }
-            if (aiRaw) {
+            const nextProvConfigs = cloneDefaultProviderConfigs();
+            if (providerConfigsRaw) {
               try {
-                const parsed = JSON.parse(aiRaw) as Partial<AiConfig>;
-                patch.aiConfig = { ...DEFAULT_AI_CONFIG, ...parsed };
+                const parsed = JSON.parse(providerConfigsRaw) as Partial<
+                  Record<AiProvider, Partial<AiConfig>>
+                >;
+                for (const key of ['openai_compatible', 'gemini', 'claude'] as AiProvider[]) {
+                  if (parsed[key]) {
+                    nextProvConfigs[key] = {
+                      ...nextProvConfigs[key],
+                      ...parsed[key],
+                      provider: key,
+                    };
+                  }
+                }
               } catch {
                 // Ignore
               }
             }
+            if (aiRaw) {
+              try {
+                const parsed = JSON.parse(aiRaw) as Partial<AiConfig>;
+                const activeCfg = { ...DEFAULT_AI_CONFIG, ...parsed };
+                patch.aiConfig = activeCfg;
+                nextProvConfigs[activeCfg.provider] = { ...activeCfg };
+              } catch {
+                // Ignore
+              }
+            }
+            patch.aiProviderConfigs = nextProvConfigs;
             if (profilesRaw) {
               try {
                 const parsed = JSON.parse(profilesRaw) as AiProfile[];
@@ -1435,8 +1492,53 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     },
 
     setAiConfig: (partial) => {
-      set((s) => ({ aiConfig: { ...s.aiConfig, ...partial } }));
+      set((s) => {
+        const nextCfg = { ...s.aiConfig, ...partial };
+        return {
+          aiConfig: nextCfg,
+          aiProviderConfigs: {
+            ...s.aiProviderConfigs,
+            [nextCfg.provider]: { ...nextCfg },
+          },
+        };
+      });
       if (isTauri()) {
+        tauriApi
+          .saveAppData('ai_config', JSON.stringify(get().aiConfig))
+          .catch(() => {});
+        tauriApi
+          .saveAppData('ai_provider_configs', JSON.stringify(get().aiProviderConfigs))
+          .catch(() => {});
+      }
+    },
+
+    switchAiProvider: (provider) => {
+      const target = get().aiProviderConfigs[provider] ?? DEFAULT_AI_PROVIDER_CONFIGS[provider];
+      set({
+        aiConfig: { ...target, provider },
+        activeAiProfileId: null,
+      });
+      if (isTauri()) {
+        tauriApi
+          .saveAppData('ai_config', JSON.stringify(get().aiConfig))
+          .catch(() => {});
+      }
+    },
+
+    saveAiProviderConfigs: (configs, activeProvider) => {
+      const normalized: Record<AiProvider, AiConfig> = {
+        openai_compatible: { ...configs.openai_compatible, provider: 'openai_compatible' },
+        gemini: { ...configs.gemini, provider: 'gemini' },
+        claude: { ...configs.claude, provider: 'claude' },
+      };
+      set({
+        aiProviderConfigs: normalized,
+        aiConfig: { ...normalized[activeProvider] },
+      });
+      if (isTauri()) {
+        tauriApi
+          .saveAppData('ai_provider_configs', JSON.stringify(normalized))
+          .catch(() => {});
         tauriApi
           .saveAppData('ai_config', JSON.stringify(get().aiConfig))
           .catch(() => {});
@@ -1455,6 +1557,10 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
         aiProfiles: [...s.aiProfiles, profile],
         activeAiProfileId: profile.id,
         aiConfig: { ...config },
+        aiProviderConfigs: {
+          ...s.aiProviderConfigs,
+          [config.provider]: { ...config },
+        },
       }));
       if (isTauri()) {
         tauriApi
@@ -1463,6 +1569,9 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
         tauriApi
           .saveAppData('ai_config', JSON.stringify(get().aiConfig))
           .catch(() => {});
+        tauriApi
+          .saveAppData('ai_provider_configs', JSON.stringify(get().aiProviderConfigs))
+          .catch(() => {});
       }
       get().pushToast('success', `Đã lưu AI Profile "${trimmed}"`);
     },
@@ -1470,13 +1579,21 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     selectAiProfile: (id) => {
       const prof = get().aiProfiles.find((p) => p.id === id);
       if (!prof) return;
-      set({
+      const nextCfg = { ...DEFAULT_AI_CONFIG, ...prof.config };
+      set((s) => ({
         activeAiProfileId: prof.id,
-        aiConfig: { ...DEFAULT_AI_CONFIG, ...prof.config },
-      });
+        aiConfig: nextCfg,
+        aiProviderConfigs: {
+          ...s.aiProviderConfigs,
+          [nextCfg.provider]: { ...nextCfg },
+        },
+      }));
       if (isTauri()) {
         tauriApi
           .saveAppData('ai_config', JSON.stringify(get().aiConfig))
+          .catch(() => {});
+        tauriApi
+          .saveAppData('ai_provider_configs', JSON.stringify(get().aiProviderConfigs))
           .catch(() => {});
       }
     },
