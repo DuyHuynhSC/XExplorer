@@ -26,10 +26,16 @@ if (-not $SkipTests) {
     }
 
     Write-Host "[3/4] Running Rust backend unit tests (cargo test)..." -ForegroundColor Cyan
-    & cargo test --manifest-path (Join-Path $PSScriptRoot "src-tauri\Cargo.toml")
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Rust tests failed with exit code $LASTEXITCODE"
-        exit $LASTEXITCODE
+    Push-Location (Join-Path $PSScriptRoot "src-tauri")
+    try {
+        & cargo test
+        $testExitCode = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+    if ($testExitCode -ne 0) {
+        Write-Error "Rust tests failed with exit code $testExitCode"
+        exit $testExitCode
     }
 } else {
     Write-Host "Skipping tests (-SkipTests specified)." -ForegroundColor Yellow
