@@ -216,32 +216,16 @@ pub fn build_claude_body(
     body
 }
 
-async fn run_stream_completion(
-    app: AppHandle,
+pub(crate) async fn run_stream_with_callback<F>(
     cancel_flag: Arc<AtomicBool>,
-    request_id: String,
-    config: AiConfig,
-    messages: Vec<AiMessage>,
-) {
-    let emit_err = |msg: String| {
-        let _ = app.emit(
-            "ai-stream-chunk",
-            AiStreamChunk {
-                request_id: request_id.clone(),
-                delta: String::new(),
-                done: true,
-                error: Some(msg),
-            },
-        );
-    };
-
-    let client = match build_http_client(&config) {
-        Ok(c) => c,
-        Err(e) => {
-            emit_err(e);
-            return;
-        }
-    };
+    config: &AiConfig,
+    messages: &[AiMessage],
+    mut on_delta: F,
+) -> Result<(), String>
+where
+    F: FnMut(String),
+{
+    let client = build_http_client(config)?;
 
     let req = match config.provider.as_str() {
         "gemini" => {
@@ -250,7 +234,7 @@ async fn run_stream_completion(
                 &config.base_url,
                 &format!("/models/{}:streamGenerateContent?alt=sse", model_path),
             );
-            let body = build_gemini_body(&messages, config.temperature);
+            let body = build_gemini_body(messages, config.temperature);
             client
                 .post(&url)
                 .header("x-goog-api-key", config.api_key.trim())
@@ -258,7 +242,7 @@ async fn run_stream_completion(
         }
         "claude" => {
             let url = endpoint_url(&config.base_url, "/messages");
-            let body = build_claude_body(&messages, config.model.trim(), config.temperature, true);
+            let body = build_claude_body(messages, config.model.trim(), config.temperature, true);
             client
                 .post(&url)
                 .header("x-api-key", config.api_key.trim())
@@ -277,19 +261,15 @@ async fn run_stream_completion(
         }
     };
 
-    let mut resp = match req.send().await {
-        Ok(r) => r,
-        Err(e) => {
-            emit_err(format!("Lỗi kết nối AI server: {}", e));
-            return;
-        }
-    };
+    let mut resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Lỗi kết nối AI server: {}", e))?;
 
     if !resp.status().is_success() {
         let status = resp.status();
         let txt = resp.text().await.unwrap_or_default();
-        emit_err(format!("AI server trả lỗi {}: {}", status, txt));
-        return;
+        return Err(format!("AI server trả lỗi {}: {}", status, txt));
     }
 
     let parse_line = |line: &str| -> Option<String> {
@@ -313,15 +293,7 @@ async fn run_stream_completion(
             buf.drain(..=nl);
             if let Some(delta) = parse_line(&line) {
                 if !delta.is_empty() {
-                    let _ = app.emit(
-                        "ai-stream-chunk",
-                        AiStreamChunk {
-                            request_id: request_id.clone(),
-                            delta,
-                            done: false,
-                            error: None,
-                        },
-                    );
+                    on_delta(delta);
                 }
             }
         }
@@ -330,31 +302,61 @@ async fn run_stream_completion(
     if !buf.trim().is_empty() && !cancel_flag.load(Ordering::Relaxed) {
         if let Some(delta) = parse_line(&buf) {
             if !delta.is_empty() {
-                let _ = app.emit(
-                    "ai-stream-chunk",
-                    AiStreamChunk {
-                        request_id: request_id.clone(),
-                        delta,
-                        done: false,
-                        error: None,
-                    },
-                );
+                on_delta(delta);
             }
         }
     }
 
-    let _ = app.emit(
-        "ai-stream-chunk",
-        AiStreamChunk {
-            request_id,
-            delta: String::new(),
-            done: true,
-            error: None,
-        },
-    );
+    Ok(())
 }
 
-async fn run_single_completion(
+async fn run_stream_completion(
+    app: AppHandle,
+    cancel_flag: Arc<AtomicBool>,
+    request_id: String,
+    config: AiConfig,
+    messages: Vec<AiMessage>,
+) {
+    let res = run_stream_with_callback(cancel_flag, &config, &messages, |delta| {
+        let _ = app.emit(
+            "ai-stream-chunk",
+            AiStreamChunk {
+                request_id: request_id.clone(),
+                delta,
+                done: false,
+                error: None,
+            },
+        );
+    })
+    .await;
+
+    match res {
+        Ok(()) => {
+            let _ = app.emit(
+                "ai-stream-chunk",
+                AiStreamChunk {
+                    request_id,
+                    delta: String::new(),
+                    done: true,
+                    error: None,
+                },
+            );
+        }
+        Err(msg) => {
+            let _ = app.emit(
+                "ai-stream-chunk",
+                AiStreamChunk {
+                    request_id,
+                    delta: String::new(),
+                    done: true,
+                    error: Some(msg),
+                },
+            );
+        }
+    }
+}
+
+pub(crate) async fn run_single_completion(
     config: &AiConfig,
     messages: &[AiMessage],
     temperature: f32,

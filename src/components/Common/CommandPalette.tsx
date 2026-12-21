@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
+  Bug,
   DownloadCloud,
   Eye,
   FolderGit2,
@@ -129,10 +130,18 @@ export const CommandPalette: React.FC = () => {
         action: () => setActiveView('devkit'),
       },
       {
+        id: 'view-redmine',
+        category: 'Công cụ',
+        label: 'Redmine AI Agent — Phân tích lỗi & Q&A',
+        shortcut: 'Ctrl+8',
+        icon: <Bug className="w-4 h-4 text-pink-400" />,
+        action: () => setActiveView('redmine'),
+      },
+      {
         id: 'view-settings',
         category: 'Công cụ',
         label: 'Cài đặt & Cấu hình AI',
-        shortcut: 'Ctrl+8',
+        shortcut: 'Ctrl+9',
         icon: <Settings className="w-4 h-4 text-[var(--text-secondary)]" />,
         action: () => setActiveView('settings'),
       },

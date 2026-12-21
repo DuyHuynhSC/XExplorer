@@ -12,7 +12,8 @@ const VIEW_BY_DIGIT: Record<string, AppView> = {
   '5': 'updater',
   '6': 'uninstaller',
   '7': 'devkit',
-  '8': 'settings',
+  '8': 'redmine',
+  '9': 'settings',
 };
 
 function isTypingInInput(target: EventTarget | null): boolean {

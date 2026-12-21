@@ -188,6 +188,7 @@ interface ExplorerStore {
   appUninstallerOpen: boolean;
   devKitOpen: boolean;
   devKitActiveTab: DevKitTabId;
+  redmineOpen: boolean;
   commandPaletteOpen: boolean;
   confirmDialog: {
     options: ConfirmDialogOptions;
@@ -311,6 +312,8 @@ interface ExplorerStore {
   closeDevKit: () => void;
   setDevKitActiveTab: (tab: DevKitTabId) => void;
   openDevKitTab: (tab: DevKitTabId) => void;
+  openRedmine: () => void;
+  closeRedmine: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
   toggleCommandPalette: () => void;
   confirmAction: (options: ConfirmDialogOptions) => Promise<boolean>;
@@ -430,6 +433,7 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     appUninstallerOpen: false,
     devKitOpen: false,
     devKitActiveTab: 'env',
+    redmineOpen: false,
     commandPaletteOpen: false,
     confirmDialog: null,
     folderDiffOpen: false,
@@ -1627,6 +1631,23 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
       }));
     },
 
+    openRedmine: () => {
+      set((s) => ({
+        redmineOpen: true,
+        activeView: 'redmine',
+        visitedViews: s.visitedViews.includes('redmine')
+          ? s.visitedViews
+          : [...s.visitedViews, 'redmine'],
+      }));
+    },
+
+    closeRedmine: () => {
+      set((s) => ({
+        redmineOpen: false,
+        activeView: s.activeView === 'redmine' ? 'explorer' : s.activeView,
+      }));
+    },
+
     setCommandPaletteOpen: (open) => {
       set({ commandPaletteOpen: open });
     },
@@ -1675,6 +1696,7 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
         ...(view === 'updater' ? { updaterOpen: true } : {}),
         ...(view === 'uninstaller' ? { appUninstallerOpen: true } : {}),
         ...(view === 'devkit' ? { devKitOpen: true } : {}),
+        ...(view === 'redmine' ? { redmineOpen: true } : {}),
         ...(view === 'settings' ? { systemSettingsOpen: true } : {}),
         ...(view === 'folder_diff' ? { folderDiffOpen: true } : {}),
       }));

@@ -737,3 +737,226 @@ pub struct HashResult {
     pub sha512: String,
     pub byte_length: u64,
 }
+
+// ── Redmine AI Agent ────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineProfile {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub auth_mode: String, // "api_key" | "basic"
+    pub api_key: String,
+    pub username: String,
+    pub password: String,
+    pub default_project_id: String,
+    pub proxy_mode: String, // "direct" | "system" | "custom"
+    pub proxy_url: String,
+    pub ignore_tls_errors: bool,
+    pub linked_workspace_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineNamedRef {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineProject {
+    pub id: u64,
+    pub identifier: String,
+    pub name: String,
+    pub parent_id: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineStatus {
+    pub id: u64,
+    pub name: String,
+    pub is_closed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineCustomFieldDef {
+    pub id: u64,
+    pub name: String,
+    pub field_format: String,
+    pub multiple: bool,
+    pub possible_values: Vec<String>,
+    pub discovered: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineSavedQuery {
+    pub id: u64,
+    pub name: String,
+    pub project_id: Option<u64>,
+    pub is_public: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineMetadata {
+    pub projects: Vec<RedmineProject>,
+    pub trackers: Vec<RedmineNamedRef>,
+    pub statuses: Vec<RedmineStatus>,
+    pub priorities: Vec<RedmineNamedRef>,
+    pub custom_fields: Vec<RedmineCustomFieldDef>,
+    pub queries: Vec<RedmineSavedQuery>,
+    pub current_user: Option<RedmineNamedRef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineProjectContext {
+    pub project_id: String,
+    pub versions: Vec<RedmineNamedRef>,
+    pub categories: Vec<RedmineNamedRef>,
+    pub members: Vec<RedmineNamedRef>,
+    pub discovered_custom_fields: Vec<RedmineCustomFieldDef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineCustomFieldValue {
+    pub id: u64,
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineAttachment {
+    pub id: u64,
+    pub filename: String,
+    pub filesize: u64,
+    pub content_type: String,
+    pub description: String,
+    pub content_url: String,
+    pub author: Option<String>,
+    pub created_on: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineJournalDetail {
+    pub property: String,
+    pub name: String,
+    pub old_value: Option<String>,
+    pub new_value: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineJournal {
+    pub id: u64,
+    pub user: String,
+    pub notes: String,
+    pub created_on: String,
+    pub private_notes: bool,
+    pub details: Vec<RedmineJournalDetail>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineRelation {
+    pub id: u64,
+    pub issue_id: u64,
+    pub issue_to_id: u64,
+    pub relation_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineIssueSummary {
+    pub id: u64,
+    pub project: Option<RedmineNamedRef>,
+    pub tracker: Option<RedmineNamedRef>,
+    pub status: Option<RedmineNamedRef>,
+    pub priority: Option<RedmineNamedRef>,
+    pub author: Option<RedmineNamedRef>,
+    pub assigned_to: Option<RedmineNamedRef>,
+    pub category: Option<RedmineNamedRef>,
+    pub fixed_version: Option<RedmineNamedRef>,
+    pub subject: String,
+    pub description: String,
+    pub done_ratio: u32,
+    pub created_on: String,
+    pub updated_on: String,
+    pub custom_fields: Vec<RedmineCustomFieldValue>,
+    pub notes_count: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineIssueDetail {
+    pub summary: RedmineIssueSummary,
+    pub journals: Vec<RedmineJournal>,
+    pub attachments: Vec<RedmineAttachment>,
+    pub relations: Vec<RedmineRelation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineFilterRule {
+    pub id: String,
+    pub field: String,
+    pub operator: String,
+    pub values: Vec<String>,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineFilterPreset {
+    pub id: String,
+    pub name: String,
+    pub project_id: String,
+    pub filters: Vec<RedmineFilterRule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineIssueQuery {
+    pub project_id: Option<String>,
+    pub query_id: Option<u64>,
+    pub search_text: Option<String>,
+    pub filters: Vec<RedmineFilterRule>,
+    pub sort: Option<String>,
+    pub offset: usize,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineIssueListResponse {
+    pub issues: Vec<RedmineIssueSummary>,
+    pub total_count: usize,
+    pub offset: usize,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineAttachmentContent {
+    pub filename: String,
+    pub content_type: String,
+    pub is_binary: bool,
+    pub is_image: bool,
+    pub text: Option<String>,
+    pub truncated: bool,
+    pub total_bytes: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineAgentRequest {
+    pub request_id: String,
+    pub profile: RedmineProfile,
+    pub ai_config: AiConfig,
+    pub mode: String, // "analyze_bug" | "qa_assist" | "find_similar" | "summarize" | "batch_triage" | "chat"
+    pub issue_id: Option<u64>,
+    pub batch_issues: Vec<RedmineIssueSummary>,
+    pub workspace_root: Option<String>,
+    pub user_prompt: Option<String>,
+    pub history: Vec<AiMessage>,
+    pub max_steps: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineAgentEvent {
+    pub request_id: String,
+    pub kind: String, // "thinking" | "tool_call" | "tool_result" | "delta" | "done" | "error"
+    pub step: usize,
+    pub tool_name: Option<String>,
+    pub tool_args: Option<String>,
+    pub summary: Option<String>,
+    pub content: String,
+    pub error: Option<String>,
+}

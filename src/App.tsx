@@ -8,6 +8,7 @@ import { FileDragOverlay } from './components/Common/FileDragOverlay';
 import { SystemSettingsModal } from './components/Common/SystemSettingsModal';
 import { ToastContainer } from './components/Common/ToastContainer';
 import { DevKitHub } from './components/DevKit/DevKitHub';
+import { RedmineAiHub } from './components/Redmine/RedmineAiHub';
 import { FolderDiffModal } from './components/Diff/FolderDiffModal';
 import { DiskAnalyzerModal } from './components/DiskAnalyzer/DiskAnalyzerModal';
 import { FtpManagerModal } from './components/Ftp/FtpManagerModal';
@@ -40,6 +41,7 @@ export const App: React.FC = () => {
     openFtpManager,
     openAppUninstaller,
     openDevKit,
+    openRedmine,
   } = useExplorerStore();
 
   useKeyboardShortcuts();
@@ -80,6 +82,7 @@ export const App: React.FC = () => {
         else if (action === 'ftp_manager') openFtpManager();
         else if (action === 'app_uninstaller') openAppUninstaller();
         else if (action === 'devkit') openDevKit();
+        else if (action === 'redmine') openRedmine();
       })
       .then((fn) => {
         unlistenTray = fn;
@@ -100,7 +103,7 @@ export const App: React.FC = () => {
       if (unlistenTray) unlistenTray();
       if (unlistenCli) unlistenCli();
     };
-  }, [triggerRefresh, setActiveOp, openDiskAnalyzer, openUpdater, openFtpManager, openAppUninstaller, openDevKit]);
+  }, [triggerRefresh, setActiveOp, openDiskAnalyzer, openUpdater, openFtpManager, openAppUninstaller, openDevKit, openRedmine]);
 
   useEffect(() => {
     if (!initialized || !isTauri()) return;
@@ -207,6 +210,18 @@ export const App: React.FC = () => {
             }
           >
             <DevKitHub embedded />
+          </div>
+        )}
+
+        {visitedViews.includes('redmine') && (
+          <div
+            className={
+              activeView === 'redmine'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <RedmineAiHub embedded />
           </div>
         )}
 

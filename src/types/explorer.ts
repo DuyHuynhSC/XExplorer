@@ -680,6 +680,7 @@ export type AppView =
   | 'updater'
   | 'uninstaller'
   | 'devkit'
+  | 'redmine'
   | 'settings';
 
 export interface InstalledAppEntry {
@@ -815,4 +816,214 @@ export interface HashResult {
   sha256: string;
   sha512: string;
   byte_length: number;
+}
+
+// ── Redmine AI Agent ────────────────────────────────────────────────
+
+export type RedmineAuthMode = 'api_key' | 'basic';
+export type RedmineAgentMode =
+  | 'analyze_bug'
+  | 'qa_assist'
+  | 'find_similar'
+  | 'summarize'
+  | 'batch_triage'
+  | 'chat';
+
+export interface RedmineProfile {
+  id: string;
+  name: string;
+  base_url: string;
+  auth_mode: RedmineAuthMode;
+  api_key: string;
+  username: string;
+  password: string;
+  default_project_id: string;
+  proxy_mode: AiProxyMode;
+  proxy_url: string;
+  ignore_tls_errors: boolean;
+  linked_workspace_path: string;
+}
+
+export interface RedmineNamedRef {
+  id: number;
+  name: string;
+}
+
+export interface RedmineProject {
+  id: number;
+  identifier: string;
+  name: string;
+  parent_id: number | null;
+}
+
+export interface RedmineStatus {
+  id: number;
+  name: string;
+  is_closed: boolean;
+}
+
+export interface RedmineCustomFieldDef {
+  id: number;
+  name: string;
+  field_format: string;
+  multiple: boolean;
+  possible_values: string[];
+  discovered: boolean;
+}
+
+export interface RedmineSavedQuery {
+  id: number;
+  name: string;
+  project_id: number | null;
+  is_public: boolean;
+}
+
+export interface RedmineMetadata {
+  projects: RedmineProject[];
+  trackers: RedmineNamedRef[];
+  statuses: RedmineStatus[];
+  priorities: RedmineNamedRef[];
+  custom_fields: RedmineCustomFieldDef[];
+  queries: RedmineSavedQuery[];
+  current_user: RedmineNamedRef | null;
+}
+
+export interface RedmineProjectContext {
+  project_id: string;
+  versions: RedmineNamedRef[];
+  categories: RedmineNamedRef[];
+  members: RedmineNamedRef[];
+  discovered_custom_fields: RedmineCustomFieldDef[];
+}
+
+export interface RedmineCustomFieldValue {
+  id: number;
+  name: string;
+  value: string;
+}
+
+export interface RedmineAttachment {
+  id: number;
+  filename: string;
+  filesize: number;
+  content_type: string;
+  description: string;
+  content_url: string;
+  author: string | null;
+  created_on: string;
+}
+
+export interface RedmineJournalDetail {
+  property: string;
+  name: string;
+  old_value: string | null;
+  new_value: string | null;
+}
+
+export interface RedmineJournal {
+  id: number;
+  user: string;
+  notes: string;
+  created_on: string;
+  private_notes: boolean;
+  details: RedmineJournalDetail[];
+}
+
+export interface RedmineRelation {
+  id: number;
+  issue_id: number;
+  issue_to_id: number;
+  relation_type: string;
+}
+
+export interface RedmineIssueSummary {
+  id: number;
+  project: RedmineNamedRef | null;
+  tracker: RedmineNamedRef | null;
+  status: RedmineNamedRef | null;
+  priority: RedmineNamedRef | null;
+  author: RedmineNamedRef | null;
+  assigned_to: RedmineNamedRef | null;
+  category: RedmineNamedRef | null;
+  fixed_version: RedmineNamedRef | null;
+  subject: string;
+  description: string;
+  done_ratio: number;
+  created_on: string;
+  updated_on: string;
+  custom_fields: RedmineCustomFieldValue[];
+  notes_count: number | null;
+}
+
+export interface RedmineIssueDetail {
+  summary: RedmineIssueSummary;
+  journals: RedmineJournal[];
+  attachments: RedmineAttachment[];
+  relations: RedmineRelation[];
+}
+
+export interface RedmineFilterRule {
+  id: string;
+  field: string;
+  operator: string;
+  values: string[];
+  enabled: boolean;
+}
+
+export interface RedmineFilterPreset {
+  id: string;
+  name: string;
+  project_id: string;
+  filters: RedmineFilterRule[];
+}
+
+export interface RedmineIssueQuery {
+  project_id: string | null;
+  query_id: number | null;
+  search_text: string | null;
+  filters: RedmineFilterRule[];
+  sort: string | null;
+  offset: number;
+  limit: number;
+}
+
+export interface RedmineIssueListResponse {
+  issues: RedmineIssueSummary[];
+  total_count: number;
+  offset: number;
+  limit: number;
+}
+
+export interface RedmineAttachmentContent {
+  filename: string;
+  content_type: string;
+  is_binary: boolean;
+  is_image: boolean;
+  text: string | null;
+  truncated: boolean;
+  total_bytes: number;
+}
+
+export interface RedmineAgentRequest {
+  request_id: string;
+  profile: RedmineProfile;
+  ai_config: AiConfig;
+  mode: RedmineAgentMode;
+  issue_id: number | null;
+  batch_issues: RedmineIssueSummary[];
+  workspace_root: string | null;
+  user_prompt: string | null;
+  history: AiMessage[];
+  max_steps: number | null;
+}
+
+export interface RedmineAgentEvent {
+  request_id: string;
+  kind: 'thinking' | 'tool_call' | 'tool_result' | 'delta' | 'done' | 'error';
+  step: number;
+  tool_name: string | null;
+  tool_args: string | null;
+  summary: string | null;
+  content: string;
+  error: string | null;
 }

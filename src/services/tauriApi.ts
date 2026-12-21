@@ -43,6 +43,16 @@ import type {
   FtpRemoteEntry,
   FtpSiteProfile,
   HashResult,
+  RedmineAgentEvent,
+  RedmineAgentRequest,
+  RedmineAttachmentContent,
+  RedmineFilterPreset,
+  RedmineIssueDetail,
+  RedmineIssueListResponse,
+  RedmineIssueQuery,
+  RedmineMetadata,
+  RedmineProfile,
+  RedmineProjectContext,
   HostsFileData,
   HostsSaveResult,
   InstalledAppEntry,
@@ -429,4 +439,70 @@ export const tauriApi = {
 
   devkitWriteTextFile: (path: string, content: string) =>
     invoke<void>('devkit_write_text_file', { path, content }),
+
+  loadRedmineProfiles: () => invoke<RedmineProfile[]>('load_redmine_profiles'),
+
+  saveRedmineProfiles: (profiles: RedmineProfile[]) =>
+    invoke<void>('save_redmine_profiles', { profiles }),
+
+  loadRedmineFilterPresets: () =>
+    invoke<RedmineFilterPreset[]>('load_redmine_filter_presets'),
+
+  saveRedmineFilterPresets: (presets: RedmineFilterPreset[]) =>
+    invoke<void>('save_redmine_filter_presets', { presets }),
+
+  redmineTestConnection: (profile: RedmineProfile) =>
+    invoke<string>('redmine_test_connection', { profile }),
+
+  redmineFetchMetadata: (profile: RedmineProfile) =>
+    invoke<RedmineMetadata>('redmine_fetch_metadata', { profile }),
+
+  redmineFetchProjectContext: (profile: RedmineProfile, projectId: string) =>
+    invoke<RedmineProjectContext>('redmine_fetch_project_context', {
+      profile,
+      projectId,
+    }),
+
+  redmineListIssues: (profile: RedmineProfile, query: RedmineIssueQuery) =>
+    invoke<RedmineIssueListResponse>('redmine_list_issues', { profile, query }),
+
+  redmineGetIssueDetail: (profile: RedmineProfile, issueId: number) =>
+    invoke<RedmineIssueDetail>('redmine_get_issue_detail', { profile, issueId }),
+
+  redmineReadAttachmentText: (
+    profile: RedmineProfile,
+    contentUrl: string,
+    filename: string,
+    contentType: string,
+    maxBytes?: number,
+  ) =>
+    invoke<RedmineAttachmentContent>('redmine_read_attachment_text', {
+      profile,
+      contentUrl,
+      filename,
+      contentType,
+      maxBytes: maxBytes ?? null,
+    }),
+
+  redmineFetchAttachmentDataUrl: (
+    profile: RedmineProfile,
+    contentUrl: string,
+    contentType: string,
+  ) =>
+    invoke<string>('redmine_fetch_attachment_data_url', {
+      profile,
+      contentUrl,
+      contentType,
+    }),
+
+  redmineRunAgent: (req: RedmineAgentRequest) =>
+    invoke<void>('redmine_run_agent', { req }),
+
+  redmineCancelAgent: (requestId: string) =>
+    invoke<void>('redmine_cancel_agent', { requestId }),
+
+  onRedmineAgentEvent: (
+    cb: (payload: RedmineAgentEvent) => void,
+  ): Promise<UnlistenFn> =>
+    listen<RedmineAgentEvent>('redmine-agent-event', (e) => cb(e.payload)),
 };

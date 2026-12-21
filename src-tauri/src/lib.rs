@@ -11,6 +11,8 @@ mod models;
 mod native_drag;
 mod office_preview;
 mod persistence;
+mod redmine_agent;
+mod redmine_client;
 mod search;
 mod shell;
 mod system_updater;
@@ -24,6 +26,7 @@ use disk_analyzer::DiskAnalyzerManager;
 use folder_diff::FolderDiffManager;
 use fs_ops::FolderSizeManager;
 use ftp_cleaner::FtpManagerState;
+use redmine_agent::RedmineAgentManager;
 use search::SearchManager;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -67,6 +70,7 @@ pub fn run() {
         .manage(FtpManagerState::new())
         .manage(AppUninstallerState::new())
         .manage(AiManager::new())
+        .manage(RedmineAgentManager::new())
         .manage(GlobalHotkeyManager::new())
         .manage(PendingCliPath::new(initial_cli_dir))
         .setup(|app| {
@@ -106,10 +110,17 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
+            let redmine_i = MenuItem::with_id(
+                app,
+                "redmine",
+                "Redmine AI Agent",
+                true,
+                None::<&str>,
+            )?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Thoát hoàn toàn", true, None::<&str>)?;
 
-            let menu = Menu::with_items(app, &[&show_i, &disk_i, &updater_i, &ftp_i, &uninstaller_i, &devkit_i, &sep, &quit_i])?;
+            let menu = Menu::with_items(app, &[&show_i, &disk_i, &updater_i, &ftp_i, &uninstaller_i, &devkit_i, &redmine_i, &sep, &quit_i])?;
 
             let mut builder = TrayIconBuilder::new()
                 .menu(&menu)
@@ -136,6 +147,10 @@ pub fn run() {
                     "devkit" => {
                         show_and_focus_main(app);
                         let _ = app.emit("tray-action", "devkit");
+                    }
+                    "redmine" => {
+                        show_and_focus_main(app);
+                        let _ = app.emit("tray-action", "redmine");
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -269,6 +284,19 @@ pub fn run() {
             devkit::devkit_hash_file,
             devkit::devkit_read_text_file,
             devkit::devkit_write_text_file,
+            redmine_client::load_redmine_profiles,
+            redmine_client::save_redmine_profiles,
+            redmine_client::load_redmine_filter_presets,
+            redmine_client::save_redmine_filter_presets,
+            redmine_client::redmine_test_connection,
+            redmine_client::redmine_fetch_metadata,
+            redmine_client::redmine_fetch_project_context,
+            redmine_client::redmine_list_issues,
+            redmine_client::redmine_get_issue_detail,
+            redmine_client::redmine_read_attachment_text,
+            redmine_client::redmine_fetch_attachment_data_url,
+            redmine_agent::redmine_run_agent,
+            redmine_agent::redmine_cancel_agent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running XExplorer");

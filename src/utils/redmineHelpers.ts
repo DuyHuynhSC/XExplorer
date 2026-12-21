@@ -1,0 +1,218 @@
+import type {
+  RedmineCustomFieldDef,
+  RedmineFilterRule,
+  RedmineIssueDetail,
+  RedmineIssueSummary,
+  RedmineMetadata,
+  RedmineProjectContext,
+} from '../types/explorer';
+
+export type RedmineFieldKind = 'status' | 'list' | 'user' | 'text' | 'date';
+
+export interface RedmineFilterFieldDef {
+  field: string;
+  label: string;
+  kind: RedmineFieldKind;
+  isCustom?: boolean;
+  possibleValues?: string[];
+  discovered?: boolean;
+}
+
+export interface RedmineOperatorDef {
+  value: string;
+  label: string;
+  needsValue: boolean;
+  supportsMulti: boolean;
+}
+
+export const STANDARD_REDMINE_FILTERS: RedmineFilterFieldDef[] = [
+  { field: 'status_id', label: 'Status', kind: 'status' },
+  { field: 'tracker_id', label: 'Tracker', kind: 'list' },
+  { field: 'priority_id', label: 'Priority', kind: 'list' },
+  { field: 'assigned_to_id', label: 'Assignee', kind: 'user' },
+  { field: 'author_id', label: 'Author', kind: 'user' },
+  { field: 'category_id', label: 'Category', kind: 'list' },
+  { field: 'fixed_version_id', label: 'Target version', kind: 'list' },
+  { field: 'subject', label: 'Subject', kind: 'text' },
+  { field: 'description', label: 'Description', kind: 'text' },
+  { field: 'created_on', label: 'Created', kind: 'date' },
+  { field: 'updated_on', label: 'Updated', kind: 'date' },
+];
+
+export const OPERATORS_BY_KIND: Record<RedmineFieldKind, RedmineOperatorDef[]> = {
+  status: [
+    { value: 'o', label: 'open', needsValue: false, supportsMulti: false },
+    { value: '=', label: 'is', needsValue: true, supportsMulti: true },
+    { value: '!', label: 'is not', needsValue: true, supportsMulti: true },
+    { value: 'c', label: 'closed', needsValue: false, supportsMulti: false },
+    { value: '*', label: 'any', needsValue: false, supportsMulti: false },
+  ],
+  list: [
+    { value: '=', label: 'is', needsValue: true, supportsMulti: true },
+    { value: '!', label: 'is not', needsValue: true, supportsMulti: true },
+    { value: '!*', label: 'none', needsValue: false, supportsMulti: false },
+    { value: '*', label: 'any', needsValue: false, supportsMulti: false },
+  ],
+  user: [
+    { value: '=', label: 'is', needsValue: true, supportsMulti: true },
+    { value: '!', label: 'is not', needsValue: true, supportsMulti: true },
+    { value: '!*', label: 'none', needsValue: false, supportsMulti: false },
+    { value: '*', label: 'any', needsValue: false, supportsMulti: false },
+  ],
+  text: [
+    { value: '~', label: 'contains', needsValue: true, supportsMulti: false },
+    { value: '!~', label: "doesn't contain", needsValue: true, supportsMulti: false },
+    { value: '!*', label: 'none', needsValue: false, supportsMulti: false },
+    { value: '*', label: 'any', needsValue: false, supportsMulti: false },
+  ],
+  date: [
+    { value: 't', label: 'today', needsValue: false, supportsMulti: false },
+    { value: 'ld', label: 'yesterday', needsValue: false, supportsMulti: false },
+    { value: 'w', label: 'this week', needsValue: false, supportsMulti: false },
+    { value: 'lw', label: 'last week', needsValue: false, supportsMulti: false },
+    { value: 'l2w', label: 'last 2 weeks', needsValue: false, supportsMulti: false },
+    { value: 'm', label: 'this month', needsValue: false, supportsMulti: false },
+    { value: 'lm', label: 'last month', needsValue: false, supportsMulti: false },
+    { value: '>=', label: '>= (từ ngày)', needsValue: true, supportsMulti: false },
+    { value: '<=', label: '<= (đến ngày)', needsValue: true, supportsMulti: false },
+    { value: '=', label: 'on (ngày)', needsValue: true, supportsMulti: false },
+  ],
+};
+
+export function createFilterRuleId(): string {
+  return `rf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function createDefaultFilters(): RedmineFilterRule[] {
+  return [
+    {
+      id: createFilterRuleId(),
+      field: 'status_id',
+      operator: 'o',
+      values: [],
+      enabled: true,
+    },
+  ];
+}
+
+export function mapCustomFieldKind(fieldFormat: string): RedmineFieldKind {
+  switch (fieldFormat) {
+    case 'user':
+      return 'user';
+    case 'date':
+      return 'date';
+    case 'list':
+    case 'bool':
+    case 'version':
+    case 'enumeration':
+      return 'list';
+    default:
+      return 'text';
+  }
+}
+
+export function mergeCustomFieldDefs(
+  metadata: RedmineMetadata | null,
+  projectContext: RedmineProjectContext | null,
+): RedmineCustomFieldDef[] {
+  const byId = new Map<number, RedmineCustomFieldDef>();
+  for (const cf of metadata?.custom_fields ?? []) {
+    byId.set(cf.id, { ...cf });
+  }
+  for (const dcf of projectContext?.discovered_custom_fields ?? []) {
+    const existing = byId.get(dcf.id);
+    if (!existing) {
+      byId.set(dcf.id, { ...dcf });
+    } else if (existing.possible_values.length === 0 && dcf.possible_values.length > 0) {
+      byId.set(dcf.id, {
+        ...existing,
+        possible_values: dcf.possible_values,
+      });
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => a.id - b.id);
+}
+
+export function getAllAvailableFilterFields(
+  metadata: RedmineMetadata | null,
+  projectContext: RedmineProjectContext | null,
+): RedmineFilterFieldDef[] {
+  const customFields = mergeCustomFieldDefs(metadata, projectContext).map<RedmineFilterFieldDef>(
+    (cf) => ({
+      field: `cf_${cf.id}`,
+      label: cf.name || `Custom Field #${cf.id}`,
+      kind: cf.possible_values.length > 0 ? 'list' : mapCustomFieldKind(cf.field_format),
+      isCustom: true,
+      possibleValues: cf.possible_values,
+      discovered: cf.discovered,
+    }),
+  );
+  return [...STANDARD_REDMINE_FILTERS, ...customFields];
+}
+
+export function defaultOperatorForKind(kind: RedmineFieldKind): string {
+  if (kind === 'status') return 'o';
+  if (kind === 'text') return '~';
+  if (kind === 'date') return 'l2w';
+  return '=';
+}
+
+export function classifyIssueKind(issue: Pick<RedmineIssueSummary, 'tracker' | 'subject'>): 'bug' | 'qa' | 'other' {
+  const tracker = (issue.tracker?.name || '').toLowerCase();
+  const subject = (issue.subject || '').toLowerCase();
+
+  if (
+    /\b(q&a|qa|question|inquiry|support|consult|ask)\b/.test(tracker) ||
+    tracker.includes('hỏi') ||
+    tracker.includes('tư vấn') ||
+    /^\[?(q&a|qa|hỏi)\]?/i.test(subject)
+  ) {
+    return 'qa';
+  }
+  if (
+    /\b(bug|defect|error|fault|incident|hotfix|crash)\b/.test(tracker) ||
+    tracker.includes('lỗi') ||
+    tracker.includes('sự cố')
+  ) {
+    return 'bug';
+  }
+  return 'other';
+}
+
+export function isLikelyUnansweredQa(
+  issue: RedmineIssueSummary,
+  detail?: RedmineIssueDetail | null,
+): boolean {
+  if (classifyIssueKind(issue) !== 'qa') return false;
+  if (detail && detail.summary.id === issue.id) {
+    const notes = detail.journals.filter((j) => j.notes.trim().length > 0);
+    if (notes.length === 0) return true;
+    const last = notes[notes.length - 1];
+    return Boolean(issue.author?.name && last.user === issue.author.name);
+  }
+  return (issue.notes_count ?? 0) === 0;
+}
+
+export function buildIssueWebUrl(baseUrl: string, issueId: number): string {
+  const clean = baseUrl.trim().replace(/\/+$/, '');
+  return `${clean}/issues/${issueId}`;
+}
+
+export function formatRedmineDate(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('vi-VN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function formatFileBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
