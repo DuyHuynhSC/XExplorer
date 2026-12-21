@@ -617,7 +617,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                 fetchIssues(activeProfile, pid, filters, searchText, selectedQueryId, 0);
               }
             }}
-            className="max-w-[200px] px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+            className="min-w-[260px] max-w-[320px] px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
           >
             <option value="">Tất cả Projects</option>
             {(metadata?.projects ?? []).map((p) => {
