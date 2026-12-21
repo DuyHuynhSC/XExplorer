@@ -7,6 +7,7 @@ import {
   defaultOperatorForKind,
   getAllAvailableFilterFields,
   isLikelyUnansweredQa,
+  linkifyRedmineTickets,
   mergeCustomFieldDefs,
 } from './redmineHelpers';
 
@@ -145,5 +146,27 @@ describe('redmineHelpers', () => {
     expect(defaultOperatorForKind('status')).toBe('o');
     expect(defaultOperatorForKind('text')).toBe('~');
     expect(defaultOperatorForKind('list')).toBe('=');
+  });
+
+  it('linkifies Redmine ticket numbers without touching code or existing links', () => {
+    const md = [
+      '| Issue | Mô tả |',
+      '|---|---|',
+      '| #183721 | Lỗi ở [#186816](https://redmine.local/issues/186816) và #187498 |',
+      '',
+      'Inline `#99999` và entity &#123; và anchor https://a.com/#note-1',
+      '```ts',
+      'const ticket = "#11111";',
+      '```',
+    ].join('\n');
+
+    const out = linkifyRedmineTickets(md, 'https://redmine.local/');
+    expect(out).toContain('| [#183721](https://redmine.local/issues/183721) |');
+    expect(out).toContain('[#186816](https://redmine.local/issues/186816)');
+    expect(out).not.toContain('[[#186816]');
+    expect(out).toContain('và [#187498](https://redmine.local/issues/187498)');
+    expect(out).toContain('Inline `#99999`');
+    expect(out).toContain('&#123;');
+    expect(out).toContain('const ticket = "#11111";');
   });
 });

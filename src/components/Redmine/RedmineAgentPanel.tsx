@@ -26,6 +26,7 @@ import type {
   RedmineProfile,
 } from '../../types/explorer';
 import { genId } from '../../utils/layoutTree';
+import { linkifyRedmineTickets } from '../../utils/redmineHelpers';
 import { MarkdownPreview } from '../Preview/MarkdownPreview';
 
 export interface AgentTraceStep {
@@ -50,6 +51,7 @@ interface RedmineAgentPanelProps {
   workspaceRoot: string | null;
   batchTriggerCount: number;
   fetchingBatchAll?: boolean;
+  onInspectIssue?: (issueId: number) => void;
 }
 
 function emptySession(): IssueAgentSession {
@@ -69,6 +71,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
   workspaceRoot,
   batchTriggerCount,
   fetchingBatchAll = false,
+  onInspectIssue,
 }) => {
   const aiConfig = useExplorerStore((s) => s.aiConfig);
   const openAiSettings = useExplorerStore((s) => s.openAiSettings);
@@ -482,8 +485,12 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
                   </button>
                 </div>
                 <MarkdownPreview
-                  content={msg.content}
+                  content={linkifyRedmineTickets(msg.content, profile?.base_url ?? '')}
                   filePath={workspaceRoot ? `${workspaceRoot}/README.md` : 'redmine-agent.md'}
+                  onLinkClick={(href) => {
+                    const m = /\/issues\/(\d+)\b/.exec(href);
+                    if (m) onInspectIssue?.(Number(m[1]));
+                  }}
                 />
               </div>
             ) : (
@@ -496,8 +503,12 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
         {currentSession.streamingText && (
           <div className="rounded-lg p-2.5 bg-[var(--bg-app)] border border-[var(--border-subtle)] text-xs">
             <MarkdownPreview
-              content={currentSession.streamingText}
+              content={linkifyRedmineTickets(currentSession.streamingText, profile?.base_url ?? '')}
               filePath={workspaceRoot ? `${workspaceRoot}/README.md` : 'redmine-agent.md'}
+              onLinkClick={(href) => {
+                const m = /\/issues\/(\d+)\b/.exec(href);
+                if (m) onInspectIssue?.(Number(m[1]));
+              }}
             />
           </div>
         )}

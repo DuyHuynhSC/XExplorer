@@ -743,6 +743,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                 workspaceRoot={useWorkspace && workspacePath.trim() ? workspacePath.trim() : null}
                 batchTriggerCount={batchTriggerCount}
                 fetchingBatchAll={fetchingBatchAll}
+                onInspectIssue={handleSelectIssue}
               />
             </main>
 

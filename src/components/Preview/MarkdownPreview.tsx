@@ -17,6 +17,7 @@ import { getParentPath } from '../../utils/format';
 interface MarkdownPreviewProps {
   content: string;
   filePath: string;
+  onLinkClick?: (href: string) => void;
 }
 
 type AlertType = 'NOTE' | 'TIP' | 'IMPORTANT' | 'WARNING' | 'CAUTION';
@@ -186,7 +187,11 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({ language, cod
   );
 };
 
-export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ content, filePath }) => {
+export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
+  content,
+  filePath,
+  onLinkClick,
+}) => {
   return (
     <article className="md-preview select-text break-words">
       <ReactMarkdown
@@ -254,6 +259,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ content, fileP
                 onClick={(e) => {
                   e.preventDefault();
                   if (!href) return;
+                  onLinkClick?.(href);
                   if (isTauri() && /^(https?:|mailto:)/i.test(href)) {
                     tauriApi.openPath(href).catch(() => {});
                   } else {

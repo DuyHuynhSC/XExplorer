@@ -198,6 +198,23 @@ export function buildIssueWebUrl(baseUrl: string, issueId: number): string {
   return `${clean}/issues/${issueId}`;
 }
 
+export function linkifyRedmineTickets(markdown: string, baseUrl: string): string {
+  const cleanBase = baseUrl.trim().replace(/\/+$/, '');
+  if (!cleanBase || !markdown) return markdown;
+
+  // Split by fenced code blocks (```...```) and inline code (`...`) to leave code untouched
+  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg;
+      return seg.replace(
+        /(^|[^a-zA-Z0-9_\[\/&])#(\d{1,8})\b(?!\])/g,
+        (_m, prefix: string, id: string) => `${prefix}[#${id}](${cleanBase}/issues/${id})`,
+      );
+    })
+    .join('');
+}
+
 export function formatRedmineDate(iso: string): string {
   if (!iso) return '';
   const d = new Date(iso);
