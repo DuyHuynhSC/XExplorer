@@ -361,6 +361,13 @@ export function extractClassificationSheets(markdown: string): RedmineExcelSheet
           headers,
           rows,
         };
+      } else if (inGroupSection && rows.length > 0) {
+        if (detailHeaders.length === 0) {
+          detailHeaders = ['Nhóm', ...headers];
+        }
+        for (const r of rows) {
+          detailRows.push([currentGroupName || '-', ...r]);
+        }
       } else if (
         !fallbackClassificationSheet &&
         headers.some((h) => h.toLowerCase().includes('phân loại')) &&
@@ -371,13 +378,6 @@ export function extractClassificationSheets(markdown: string): RedmineExcelSheet
           headers,
           rows,
         };
-      } else if (inGroupSection && rows.length > 0) {
-        if (detailHeaders.length === 0) {
-          detailHeaders = ['Nhóm', ...headers];
-        }
-        for (const r of rows) {
-          detailRows.push([currentGroupName || '-', ...r]);
-        }
       }
 
       i = j;
