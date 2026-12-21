@@ -47,6 +47,7 @@ import type {
   RedmineAgentRequest,
   RedmineAttachmentContent,
   RedmineBatchFetchResult,
+  RedmineExcelSheet,
   RedmineFilterPreset,
   RedmineIssueDetail,
   RedmineIssueListResponse,
@@ -506,6 +507,9 @@ export const tauriApi = {
       contentUrl,
       contentType,
     }),
+
+  redmineExportExcel: (path: string, sheets: RedmineExcelSheet[]) =>
+    invoke<number>('redmine_export_excel', { path, sheets }),
 
   redmineRunAgent: (req: RedmineAgentRequest) =>
     invoke<void>('redmine_run_agent', { req }),

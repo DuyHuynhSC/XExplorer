@@ -5,6 +5,7 @@ import {
   classifyIssueKind,
   createDefaultFilters,
   defaultOperatorForKind,
+  extractClassificationSheets,
   getAllAvailableFilterFields,
   getAnalyzedScopeKey,
   getIssueAnalyzedStatus,
@@ -201,5 +202,43 @@ describe('redmineHelpers', () => {
     expect(part.updatedCount).toBe(1);
     expect(part.newCount).toBe(1);
     expect(part.pendingIssues.map((x) => x.id)).toEqual([2, 3]);
+  });
+
+  it('extracts classification and detail sheets from batch triage markdown', () => {
+    const md = `
+## 1. Tổng quan
+| Chỉ số | Giá trị |
+|---|---|
+| Tổng số Issue | 10 |
+
+## 2. Phân loại bản chất Issue
+| Phân loại | Số lượng | Tỷ lệ | Issue tiêu biểu | Nhận xét / Đánh giá |
+|---|---|---|---|---|
+| **Thay đổi chỉ thị / Spec Change** | 4 | 40% | [#183721](https://redmine.local/issues/183721), #183694 | Cập nhật spec |
+| Lỗi trình bày / UI / Format | 6 | 60% | \`#183690\` | Sửa UI |
+
+## 3. Nhóm lỗi trùng lặp / cùng module
+### Nhóm A: Module TOKMTK4
+| Issue | Module | Phân loại | Mô tả ngắn | Trạng thái |
+|---|---|---|---|---|
+| [#183721](https://redmine.local/issues/183721) | TOKMTK4 | Thay đổi chỉ thị | Check tồn tại | Resolved |
+`;
+
+    const sheets = extractClassificationSheets(md);
+    expect(sheets).toHaveLength(2);
+    expect(sheets[0].name).toBe('Phân loại bản chất');
+    expect(sheets[0].rows[0]).toEqual([
+      'Thay đổi chỉ thị / Spec Change',
+      '4',
+      '40%',
+      '#183721, #183694',
+      'Cập nhật spec',
+    ]);
+    expect(sheets[1].name).toBe('Chi tiết theo Nhóm');
+    expect(sheets[1].headers[0]).toBe('Nhóm');
+    expect(sheets[1].rows[0][0]).toBe('Nhóm A: Module TOKMTK4');
+    expect(sheets[1].rows[0][1]).toBe('#183721');
+
+    expect(extractClassificationSheets('Không có bảng')).toEqual([]);
   });
 });

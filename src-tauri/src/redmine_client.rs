@@ -1,7 +1,10 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
+use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::time::Duration;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -12,10 +15,10 @@ use tauri::{AppHandle, Manager};
 use crate::ftp_cleaner::{dpapi_protect, dpapi_unprotect};
 use crate::models::{
     RedmineAttachment, RedmineAttachmentContent, RedmineBatchFetchResult, RedmineCustomFieldDef,
-    RedmineCustomFieldValue, RedmineFilterPreset, RedmineIssueDetail, RedmineIssueListResponse,
-    RedmineIssueQuery, RedmineIssueSummary, RedmineJournal, RedmineJournalDetail, RedmineMetadata,
-    RedmineNamedRef, RedmineProfile, RedmineProject, RedmineProjectContext, RedmineRelation,
-    RedmineSavedQuery, RedmineStatus,
+    RedmineCustomFieldValue, RedmineExcelSheet, RedmineFilterPreset, RedmineIssueDetail,
+    RedmineIssueListResponse, RedmineIssueQuery, RedmineIssueSummary, RedmineJournal,
+    RedmineJournalDetail, RedmineMetadata, RedmineNamedRef, RedmineProfile, RedmineProject,
+    RedmineProjectContext, RedmineRelation, RedmineSavedQuery, RedmineStatus,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1202,6 +1205,279 @@ pub async fn redmine_fetch_attachment_data_url(
     Ok(format!("data:{};base64,{}", mime, b64))
 }
 
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\0' => {}
+            c if (c as u32) < 0x20 && c != '\n' && c != '\r' && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn excel_col_letter(mut col_idx: usize) -> String {
+    let mut letters = Vec::new();
+    loop {
+        let rem = col_idx % 26;
+        letters.push((b'A' + rem as u8) as char);
+        if col_idx < 26 {
+            break;
+        }
+        col_idx = col_idx / 26 - 1;
+    }
+    letters.into_iter().rev().collect()
+}
+
+fn sanitize_sheet_name(raw: &str, fallback_idx: usize) -> String {
+    let invalid = ['\\', '/', '?', '*', '[', ']', ':'];
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if invalid.contains(&c) { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(31)
+        .collect();
+    if cleaned.is_empty() {
+        format!("Sheet{}", fallback_idx)
+    } else {
+        cleaned
+    }
+}
+
+fn is_excel_numeric(s: &str) -> bool {
+    let t = s.trim();
+    if t.is_empty() {
+        return false;
+    }
+    t.parse::<f64>().is_ok() && !t.starts_with('0') || t == "0"
+}
+
+fn build_worksheet_xml(sheet: &RedmineExcelSheet) -> String {
+    let col_count = sheet
+        .headers
+        .len()
+        .max(sheet.rows.iter().map(|r| r.len()).max().unwrap_or(0))
+        .max(1);
+
+    let mut col_widths = vec![14usize; col_count];
+    for (ci, h) in sheet.headers.iter().enumerate() {
+        col_widths[ci] = col_widths[ci].max(h.chars().count() + 4);
+    }
+    for row in &sheet.rows {
+        for (ci, val) in row.iter().enumerate() {
+            if ci < col_count {
+                let max_line = val.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+                col_widths[ci] = col_widths[ci].max((max_line + 3).min(55));
+            }
+        }
+    }
+
+    let mut cols_xml = String::from("<cols>");
+    for (ci, w) in col_widths.iter().enumerate() {
+        cols_xml.push_str(&format!(
+            "<col min=\"{}\" max=\"{}\" width=\"{}\" customWidth=\"1\"/>",
+            ci + 1,
+            ci + 1,
+            w
+        ));
+    }
+    cols_xml.push_str("</cols>");
+
+    let mut rows_xml = String::new();
+    let mut row_num = 1usize;
+
+    if !sheet.headers.is_empty() {
+        rows_xml.push_str(&format!("<row r=\"{}\" ht=\"24\" customHeight=\"1\">", row_num));
+        for (ci, h) in sheet.headers.iter().enumerate() {
+            let cell_ref = format!("{}{}", excel_col_letter(ci), row_num);
+            rows_xml.push_str(&format!(
+                "<c r=\"{}\" s=\"1\" t=\"inlineStr\"><is><t>{}</t></is></c>",
+                cell_ref,
+                xml_escape(h)
+            ));
+        }
+        rows_xml.push_str("</row>");
+        row_num += 1;
+    }
+
+    for row in &sheet.rows {
+        rows_xml.push_str(&format!("<row r=\"{}\">", row_num));
+        for (ci, val) in row.iter().enumerate() {
+            let cell_ref = format!("{}{}", excel_col_letter(ci), row_num);
+            let trimmed = val.trim();
+            if is_excel_numeric(trimmed) {
+                rows_xml.push_str(&format!(
+                    "<c r=\"{}\" s=\"0\" t=\"n\"><v>{}</v></c>",
+                    cell_ref, trimmed
+                ));
+            } else {
+                rows_xml.push_str(&format!(
+                    "<c r=\"{}\" s=\"0\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
+                    cell_ref,
+                    xml_escape(val)
+                ));
+            }
+        }
+        rows_xml.push_str("</row>");
+        row_num += 1;
+    }
+
+    let last_col = excel_col_letter(col_count - 1);
+    let last_row = (row_num - 1).max(1);
+    let autofilter = if !sheet.headers.is_empty() {
+        format!("<autoFilter ref=\"A1:{}{}\"/>", last_col, last_row)
+    } else {
+        String::new()
+    };
+
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  {}
+  <sheetData>{}</sheetData>
+  {}
+</worksheet>"#,
+        cols_xml, rows_xml, autofilter
+    )
+}
+
+pub fn build_xlsx_bytes(sheets: &[RedmineExcelSheet]) -> Result<Vec<u8>, String> {
+    if sheets.is_empty() {
+        return Err("Không có dữ liệu bảng để xuất Excel.".to_string());
+    }
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        let mut content_overrides = String::new();
+        let mut wb_sheets = String::new();
+        let mut wb_rels = String::new();
+
+        for (idx, sheet) in sheets.iter().enumerate() {
+            let sid = idx + 1;
+            let safe_name = sanitize_sheet_name(&sheet.name, sid);
+            content_overrides.push_str(&format!(
+                "<Override PartName=\"/xl/worksheets/sheet{}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>",
+                sid
+            ));
+            wb_sheets.push_str(&format!(
+                "<sheet name=\"{}\" sheetId=\"{}\" r:id=\"rId{}\"/>",
+                xml_escape(&safe_name),
+                sid,
+                sid + 1
+            ));
+            wb_rels.push_str(&format!(
+                "<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{}.xml\"/>",
+                sid + 1,
+                sid
+            ));
+        }
+
+        let content_types = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  {}
+</Types>"#,
+            content_overrides
+        );
+        zip.start_file("[Content_Types].xml", opts).map_err(|e| e.to_string())?;
+        zip.write_all(content_types.as_bytes()).map_err(|e| e.to_string())?;
+
+        let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#;
+        zip.start_file("_rels/.rels", opts).map_err(|e| e.to_string())?;
+        zip.write_all(root_rels.as_bytes()).map_err(|e| e.to_string())?;
+
+        let workbook_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>{}</sheets>
+</workbook>"#,
+            wb_sheets
+        );
+        zip.start_file("xl/workbook.xml", opts).map_err(|e| e.to_string())?;
+        zip.write_all(workbook_xml.as_bytes()).map_err(|e| e.to_string())?;
+
+        let workbook_rels = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  {}
+</Relationships>"#,
+            wb_rels
+        );
+        zip.start_file("xl/_rels/workbook.xml.rels", opts).map_err(|e| e.to_string())?;
+        zip.write_all(workbook_rels.as_bytes()).map_err(|e| e.to_string())?;
+
+        let styles_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Segoe UI"/></font>
+    <font><b/><sz val="11"/><color rgb="FF0F172A"/><name val="Segoe UI"/></font>
+  </fonts>
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="thin"><color rgb="FFCBD5E1"/></top>
+      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+  </cellXfs>
+</styleSheet>"#;
+        zip.start_file("xl/styles.xml", opts).map_err(|e| e.to_string())?;
+        zip.write_all(styles_xml.as_bytes()).map_err(|e| e.to_string())?;
+
+        for (idx, sheet) in sheets.iter().enumerate() {
+            let sid = idx + 1;
+            let ws_xml = build_worksheet_xml(sheet);
+            zip.start_file(format!("xl/worksheets/sheet{}.xml", sid), opts)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(ws_xml.as_bytes()).map_err(|e| e.to_string())?;
+        }
+
+        zip.finish().map_err(|e| e.to_string())?;
+    }
+
+    Ok(cursor.into_inner())
+}
+
+#[tauri::command]
+pub fn redmine_export_excel(path: String, sheets: Vec<RedmineExcelSheet>) -> Result<usize, String> {
+    let bytes = build_xlsx_bytes(&sheets)?;
+    let len = bytes.len();
+    fs::write(&path, bytes).map_err(|e| format!("Không thể ghi file Excel '{}': {}", path, e))?;
+    Ok(len)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1383,5 +1659,27 @@ mod tests {
         assert_eq!(clamp_batch_requests(Some(0)), 1);
         assert_eq!(clamp_batch_requests(Some(12)), 12);
         assert_eq!(clamp_batch_requests(Some(999)), 20);
+    }
+
+    #[test]
+    fn test_build_xlsx_bytes_valid_zip_and_xml() {
+        let sheets = vec![RedmineExcelSheet {
+            name: "Phân loại bản chất".into(),
+            headers: vec!["Phân loại".into(), "Số lượng".into(), "Tỷ lệ".into()],
+            rows: vec![vec![
+                "Thay đổi chỉ thị / Spec Change".into(),
+                "12".into(),
+                "24%".into(),
+            ]],
+        }];
+        let bytes = build_xlsx_bytes(&sheets).expect("build_xlsx_bytes failed");
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("invalid xlsx zip");
+        assert!(archive.by_name("[Content_Types].xml").is_ok());
+        assert!(archive.by_name("xl/workbook.xml").is_ok());
+        let mut ws = archive.by_name("xl/worksheets/sheet1.xml").unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut ws, &mut xml).unwrap();
+        assert!(xml.contains("Thay đổi chỉ thị / Spec Change"));
+        assert!(xml.contains("<v>12</v>"));
     }
 }

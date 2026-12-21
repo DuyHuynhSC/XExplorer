@@ -933,6 +933,13 @@ pub struct RedmineBatchFetchResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineExcelSheet {
+    pub name: String,
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RedmineAttachmentContent {
     pub filename: String,
     pub content_type: String,

@@ -1001,6 +1001,12 @@ export interface RedmineBatchFetchResult {
   truncated: boolean;
 }
 
+export interface RedmineExcelSheet {
+  name: string;
+  headers: string[];
+  rows: string[][];
+}
+
 export interface RedmineAttachmentContent {
   filename: string;
   content_type: string;

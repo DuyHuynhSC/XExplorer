@@ -1,6 +1,7 @@
 import type {
   RedmineAnalyzedScopeState,
   RedmineCustomFieldDef,
+  RedmineExcelSheet,
   RedmineFilterRule,
   RedmineIssueDetail,
   RedmineIssueSummary,
@@ -279,4 +280,122 @@ export function partitionAnalyzedIssues(
   }
 
   return { pendingIssues, newCount, updatedCount, analyzedCount };
+}
+
+export function stripMarkdownFormatting(cell: string): string {
+  return cell
+    .replace(/\[([^\]]+)\]\((?:https?:\/\/|mailto:)[^)]+\)/gi, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+}
+
+function parseMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((c) => stripMarkdownFormatting(c));
+}
+
+function isMarkdownSeparatorRow(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') || !trimmed.includes('-')) return false;
+  return /^[\|\s:\-]+$/.test(trimmed);
+}
+
+export function extractClassificationSheets(markdown: string): RedmineExcelSheet[] {
+  if (!markdown.trim()) return [];
+  const lines = markdown.split(/\r?\n/);
+
+  let inClassificationSection = false;
+  let inGroupSection = false;
+  let currentGroupName = '';
+
+  let classificationSheet: RedmineExcelSheet | null = null;
+  let fallbackClassificationSheet: RedmineExcelSheet | null = null;
+  const detailRows: string[][] = [];
+  let detailHeaders: string[] = [];
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    const h2Match = /^##\s+(.+)$/.exec(line);
+    if (h2Match) {
+      const heading = h2Match[1].toLowerCase();
+      inClassificationSection = heading.includes('phân loại bản chất');
+      inGroupSection = heading.includes('nhóm lỗi') || heading.includes('nhóm');
+      currentGroupName = '';
+      i++;
+      continue;
+    }
+
+    const h3Match = /^###\s+(.+)$/.exec(line);
+    if (h3Match && inGroupSection) {
+      currentGroupName = stripMarkdownFormatting(h3Match[1]);
+      i++;
+      continue;
+    }
+
+    if (
+      line.startsWith('|') &&
+      i + 1 < lines.length &&
+      isMarkdownSeparatorRow(lines[i + 1])
+    ) {
+      const headers = parseMarkdownTableRow(line);
+      const rows: string[][] = [];
+      let j = i + 2;
+      while (j < lines.length) {
+        const rLine = lines[j].trim();
+        if (!rLine.startsWith('|')) break;
+        if (!isMarkdownSeparatorRow(rLine)) {
+          const parsed = parseMarkdownTableRow(rLine);
+          if (parsed.some((c) => c.length > 0)) {
+            rows.push(parsed);
+          }
+        }
+        j++;
+      }
+
+      if (inClassificationSection && !classificationSheet && rows.length > 0) {
+        classificationSheet = {
+          name: 'Phân loại bản chất',
+          headers,
+          rows,
+        };
+      } else if (
+        !fallbackClassificationSheet &&
+        headers.some((h) => h.toLowerCase().includes('phân loại')) &&
+        rows.length > 0
+      ) {
+        fallbackClassificationSheet = {
+          name: 'Phân loại bản chất',
+          headers,
+          rows,
+        };
+      } else if (inGroupSection && rows.length > 0) {
+        if (detailHeaders.length === 0) {
+          detailHeaders = ['Nhóm', ...headers];
+        }
+        for (const r of rows) {
+          detailRows.push([currentGroupName || '-', ...r]);
+        }
+      }
+
+      i = j;
+      continue;
+    }
+
+    i++;
+  }
+
+  const sheets: RedmineExcelSheet[] = [];
+  const mainSheet = classificationSheet ?? fallbackClassificationSheet;
+  if (mainSheet) sheets.push(mainSheet);
+  if (detailRows.length > 0) {
+    sheets.push({
+      name: 'Chi tiết theo Nhóm',
+      headers: detailHeaders,
+      rows: detailRows,
+    });
+  }
+  return sheets;
 }

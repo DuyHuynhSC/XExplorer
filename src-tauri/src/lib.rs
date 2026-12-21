@@ -296,6 +296,7 @@ pub fn run() {
             redmine_client::redmine_get_issue_detail,
             redmine_client::redmine_read_attachment_text,
             redmine_client::redmine_fetch_attachment_data_url,
+            redmine_client::redmine_export_excel,
             redmine_agent::redmine_run_agent,
             redmine_agent::redmine_cancel_agent,
         ])

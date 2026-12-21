@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { save as saveFileDialog } from '@tauri-apps/plugin-dialog';
 import {
   Bot,
   Bug,
@@ -7,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   FileSearch,
+  FileSpreadsheet,
   History,
   Layers,
   Loader2,
@@ -29,7 +31,7 @@ import type {
   RedmineProfile,
 } from '../../types/explorer';
 import { genId } from '../../utils/layoutTree';
-import { linkifyRedmineTickets } from '../../utils/redmineHelpers';
+import { extractClassificationSheets, linkifyRedmineTickets } from '../../utils/redmineHelpers';
 import { MarkdownPreview } from '../Preview/MarkdownPreview';
 
 export interface AgentTraceStep {
@@ -373,6 +375,34 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
     }
   };
 
+  const handleExportClassificationExcel = async (markdown: string) => {
+    if (!isTauri()) return;
+    const sheets = extractClassificationSheets(markdown);
+    if (sheets.length === 0) {
+      pushToast(
+        'info',
+        'Báo cáo này chưa có bảng "Phân loại bản chất Issue" để xuất Excel.',
+      );
+      return;
+    }
+
+    const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    try {
+      const targetPath = await saveFileDialog({
+        title: 'Xuất Phân loại bản chất Issue ra Excel',
+        defaultPath: `PhanLoaiBanChatIssue_${today}.xlsx`,
+        filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }],
+      });
+      if (!targetPath) return;
+
+      await tauriApi.redmineExportExcel(targetPath, sheets);
+      pushToast('success', `Đã xuất Excel: ${targetPath}`);
+      tauriApi.openPath(targetPath).catch(() => {});
+    } catch (err) {
+      pushToast('error', String(err));
+    }
+  };
+
   const fmtTime = (ms: number) =>
     new Date(ms).toLocaleString('vi-VN', {
       month: '2-digit',
@@ -673,25 +703,38 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
                   Báo cáo tổng hợp · {fmtTime(activeBatchHistoryItem.created_at)} ({activeBatchHistoryItem.issue_count} issues
                   {activeBatchHistoryItem.incremental ? ' · Tổng kết gộp' : ''})
                 </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleCopy(activeBatchHistoryItem.id, activeBatchHistoryItem.report_markdown)
-                  }
-                  className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                >
-                  {copiedId === activeBatchHistoryItem.id ? (
-                    <>
-                      <Check className="w-3 h-3 text-emerald-400" />
-                      Đã copy
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3" />
-                      Copy Markdown
-                    </>
-                  )}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleExportClassificationExcel(activeBatchHistoryItem.report_markdown)
+                    }
+                    title="Xuất bảng Phân loại bản chất Issue ra file Excel (.xlsx)"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3 h-3" />
+                    Xuất Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopy(activeBatchHistoryItem.id, activeBatchHistoryItem.report_markdown)
+                    }
+                    className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    {copiedId === activeBatchHistoryItem.id ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-400" />
+                        Đã copy
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        Copy Markdown
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
               <MarkdownPreview
                 content={linkifyRedmineTickets(
@@ -768,23 +811,36 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-pink-400">
                     AI Agent
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(`msg-${idx}`, msg.content)}
-                    className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    {copiedId === `msg-${idx}` ? (
-                      <>
-                        <Check className="w-3 h-3 text-emerald-400" />
-                        Đã copy
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" />
-                        Copy Markdown
-                      </>
+                  <div className="flex items-center gap-1.5">
+                    {activeTab === 'batch' && (
+                      <button
+                        type="button"
+                        onClick={() => handleExportClassificationExcel(msg.content)}
+                        title="Xuất bảng Phân loại bản chất Issue ra file Excel (.xlsx)"
+                        className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 cursor-pointer"
+                      >
+                        <FileSpreadsheet className="w-3 h-3" />
+                        Xuất Excel
+                      </button>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(`msg-${idx}`, msg.content)}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      {copiedId === `msg-${idx}` ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-400" />
+                          Đã copy
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          Copy Markdown
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <MarkdownPreview
                   content={linkifyRedmineTickets(msg.content, profile?.base_url ?? '')}
