@@ -9,6 +9,7 @@ import { SystemSettingsModal } from './components/Common/SystemSettingsModal';
 import { ToastContainer } from './components/Common/ToastContainer';
 import { DevKitHub } from './components/DevKit/DevKitHub';
 import { RedmineAiHub } from './components/Redmine/RedmineAiHub';
+import { ProjectManagerView } from './components/ProjectManager/ProjectManagerView';
 import { FolderDiffModal } from './components/Diff/FolderDiffModal';
 import { DiskAnalyzerModal } from './components/DiskAnalyzer/DiskAnalyzerModal';
 import { FtpManagerModal } from './components/Ftp/FtpManagerModal';
@@ -222,6 +223,18 @@ export const App: React.FC = () => {
             }
           >
             <RedmineAiHub embedded />
+          </div>
+        )}
+
+        {visitedViews.includes('projects') && (
+          <div
+            className={
+              activeView === 'projects'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <ProjectManagerView />
           </div>
         )}
 

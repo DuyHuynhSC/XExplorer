@@ -11,6 +11,7 @@ mod models;
 mod native_drag;
 mod office_preview;
 mod persistence;
+mod project_manager;
 mod redmine_agent;
 mod redmine_client;
 mod search;
@@ -71,6 +72,7 @@ pub fn run() {
         .manage(AppUninstallerState::new())
         .manage(AiManager::new())
         .manage(RedmineAgentManager::new())
+        .manage(project_manager::ProjectManagerState::new())
         .manage(GlobalHotkeyManager::new())
         .manage(PendingCliPath::new(initial_cli_dir))
         .setup(|app| {
@@ -250,6 +252,15 @@ pub fn run() {
             hide_to_tray,
             persistence::load_app_data,
             persistence::save_app_data,
+            project_manager::project_protect_secret,
+            project_manager::project_excel_import,
+            project_manager::project_excel_export,
+            project_manager::project_excel_template,
+            project_manager::oracle_check_client,
+            project_manager::oracle_test_connection,
+            project_manager::oracle_find_objects,
+            project_manager::project_cleanup_start,
+            project_manager::project_cleanup_cancel,
             win_integration::get_windows_integration_status,
             win_integration::set_windows_autostart,
             win_integration::set_explorer_context_menu,

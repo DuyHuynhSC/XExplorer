@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ArrowDownToLine,
+  Briefcase,
   Bug,
   DownloadCloud,
   FolderGit2,
@@ -92,6 +93,14 @@ const TOP_NAV_ITEMS: NavItem[] = [
     shortcut: 'Ctrl+8',
     icon: <Bug className="w-[18px] h-[18px] text-pink-400" />,
     iconBg: 'bg-pink-500/12',
+  },
+  {
+    id: 'projects',
+    shortLabel: 'Dự án',
+    fullLabel: 'Quản lý Dự án',
+    shortcut: 'Ctrl+9',
+    icon: <Briefcase className="w-[18px] h-[18px] text-teal-400" />,
+    iconBg: 'bg-teal-500/12',
   },
 ];
 
@@ -187,7 +196,7 @@ export const NavRail: React.FC = () => {
           id: 'settings',
           shortLabel: 'Cài đặt',
           fullLabel: 'Cài đặt & Hệ thống',
-          shortcut: 'Ctrl+9',
+          shortcut: 'Ctrl+0',
           icon: <Settings className="w-[18px] h-[18px] text-[var(--text-primary)]" />,
           iconBg: 'bg-slate-500/15',
         })}

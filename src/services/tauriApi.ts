@@ -1,6 +1,14 @@
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
+  ProjectCleanupProgress,
+  ProjectCleanupRequest,
+  OracleClientStatus,
+  OracleObjects,
+  OracleTarget,
+  ProjectRow,
+} from '../types/project';
+import type {
   AiConfig,
   AiFilterSuggestion,
   AiMessage,
@@ -224,6 +232,25 @@ export const tauriApi = {
 
   saveAppData: (key: string, value: string) =>
     invoke<void>('save_app_data', { key, value }),
+
+  projectProtectSecret: (plain: string) =>
+    invoke<string>('project_protect_secret', { plain }),
+  projectExcelImport: (filePath: string) =>
+    invoke<ProjectRow[]>('project_excel_import', { filePath }),
+  projectExcelExport: (filePath: string, rows: ProjectRow[]) =>
+    invoke<void>('project_excel_export', { filePath, rows }),
+  projectExcelTemplate: (filePath: string) =>
+    invoke<void>('project_excel_template', { filePath }),
+  oracleCheckClient: () => invoke<OracleClientStatus>('oracle_check_client'),
+  oracleTestConnection: (target: OracleTarget) =>
+    invoke<string>('oracle_test_connection', { target }),
+  oracleFindObjects: (target: OracleTarget, users: string[], tablespaces: string[]) =>
+    invoke<OracleObjects>('oracle_find_objects', { target, users, tablespaces }),
+  projectCleanupStart: (request: ProjectCleanupRequest) =>
+    invoke<void>('project_cleanup_start', { request }),
+  projectCleanupCancel: () => invoke<void>('project_cleanup_cancel'),
+  onProjectCleanupProgress: (cb: (p: ProjectCleanupProgress) => void): Promise<UnlistenFn> =>
+    listen<ProjectCleanupProgress>('project-cleanup-progress', (e) => cb(e.payload)),
 
   getWindowsIntegrationStatus: () =>
     invoke<WindowsIntegrationStatus>('get_windows_integration_status'),

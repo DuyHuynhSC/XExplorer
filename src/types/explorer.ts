@@ -681,6 +681,7 @@ export type AppView =
   | 'uninstaller'
   | 'devkit'
   | 'redmine'
+  | 'projects'
   | 'settings';
 
 export interface InstalledAppEntry {
