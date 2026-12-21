@@ -589,6 +589,7 @@ fn build_system_prompt(mode: &str, has_workspace: bool) -> String {
 BẮT BUỘC trình bày kết quả theo ĐÚNG cấu trúc Markdown sau (giữ nguyên các tiêu đề `##` và bảng):
 
 ## 1. Tóm tắt lỗi & Triệu chứng
+- **Phân loại bản chất:** (Chọn 1 hoặc nhiều nhãn phù hợp nhất: `Thay đổi chỉ thị / Spec Change` | `Lỗi trình bày / UI / Format` | `Lỗi logic / Nghiệp vụ` | `Thiếu Validation / Check dữ liệu` | `Lỗi dữ liệu / Cấu hình` | `Không phải Bug`) — giải thích ngắn gọn lý do.
 - Mô tả ngắn gọn lỗi, ngữ cảnh xảy ra và mức độ ảnh hưởng.
 
 ## 2. Bằng chứng từ Log / Attachments & Source Code
@@ -642,23 +643,35 @@ BẮT BUỘC trình bày kết quả theo ĐÚNG cấu trúc Markdown sau (giữ
 | Phân bố Tracker | ... |
 | Mức độ ưu tiên cao / tồn đọng | ... |
 
-## 2. Nhóm lỗi trùng lặp / cùng module
+## 2. Phân loại bản chất Issue
+(Đánh giá & phân loại toàn bộ danh sách issues theo bản chất kỹ thuật/nghiệp vụ như: Thay đổi chỉ thị / Spec Change, Lỗi trình bày / UI / Format, Lỗi logic / Nghiệp vụ, Thiếu Validation / Check dữ liệu, Q&A / Xác nhận nghiệp vụ, Không phải Bug / Không cần sửa)
+| Phân loại | Số lượng | Tỷ lệ | Issue tiêu biểu | Nhận xét / Đánh giá |
+|---|---|---|---|---|
+| Thay đổi chỉ thị / Spec Change | ... | ...% | #... | ... |
+| Lỗi trình bày / UI / Format | ... | ...% | #... | ... |
+| Lỗi logic / Nghiệp vụ | ... | ...% | #... | ... |
+| Thiếu Validation / Check dữ liệu | ... | ...% | #... | ... |
+| Q&A / Xác nhận nghiệp vụ | ... | ...% | #... | ... |
+| Không phải Bug / Không cần sửa | ... | ...% | #... | ... |
+
+## 3. Nhóm lỗi trùng lặp / cùng module
 (Chia từng nhóm `### Nhóm A: <Tên module / pattern>` và dùng bảng chuẩn bên dưới)
-| Issue | Module | Mô tả ngắn | Trạng thái |
-|---|---|---|---|
-| #... | ... | ... | ... |
+| Issue | Module | Phân loại | Mô tả ngắn | Trạng thái |
+|---|---|---|---|---|
+| #... | ... | ... | ... | ... |
 
 > **Nhận xét:** Nêu nguyên nhân chung hoặc rủi ro sửa chéo giữa các ticket trong nhóm.
 
-## 3. Danh sách Issue / Q&A cần xử lý gấp
-| # | Issue | Loại | Trạng thái | Người phụ trách | Hành động cần làm |
+## 4. Danh sách Issue / Q&A cần xử lý gấp
+| # | Issue | Phân loại | Trạng thái | Người phụ trách | Hành động cần làm |
 |---|---|---|---|---|---|
-| 1 | #... | Bug / Q&A | ... | ... | ... |
+| 1 | #... | ... | ... | ... | ... |
 
-## 4. Đề xuất thứ tự ưu tiên
+## 5. Đề xuất thứ tự ưu tiên & Khuyến nghị
 - **Priority 1 (Xử lý ngay):** ...
 - **Priority 2 (Theo dõi / Phản hồi):** ...
-- **Priority 3 (Regression Test):** ..."#,
+- **Priority 3 (Regression Test):** ...
+- **Đánh giá chất lượng chung:** ..."#,
         "summarize" => r#"Nhiệm vụ: Tóm tắt toàn bộ luồng thảo luận của Issue.
 BẮT BUỘC trình bày kết quả theo ĐÚNG cấu trúc Markdown sau (giữ nguyên các tiêu đề `##`):
 
