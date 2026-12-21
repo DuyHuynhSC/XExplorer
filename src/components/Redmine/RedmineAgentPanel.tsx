@@ -404,7 +404,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
             onClick={() => setActiveTab('batch')}
             className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
               activeTab === 'batch'
-                ? 'bg-pink-500/20 text-pink-300 border border-pink-500/35'
+                ? 'bg-pink-500/15 text-pink-700 dark:text-pink-300 border border-pink-500/35'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -457,7 +457,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
                   key={h.id}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] border shrink-0 ${
                     isSelected
-                      ? 'border-pink-500/40 bg-pink-500/15 text-pink-200 font-medium'
+                      ? 'border-pink-500/40 bg-pink-500/15 text-pink-700 dark:text-pink-200 font-medium'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                   }`}
                 >
@@ -503,7 +503,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
                 setSelectedIssueHistId(null);
                 runAgent('analyze_bug', sessionKey);
               }}
-              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-rose-500/12 text-rose-300 border border-rose-500/25 hover:bg-rose-500/20 cursor-pointer disabled:opacity-50"
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-rose-500/12 text-rose-700 dark:text-rose-300 border border-rose-500/25 hover:bg-rose-500/20 cursor-pointer disabled:opacity-50"
             >
               <Bug className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Phân tích Lỗi</span>
@@ -515,7 +515,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
                 setSelectedIssueHistId(null);
                 runAgent('qa_assist', sessionKey);
               }}
-              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/12 text-sky-300 border border-sky-500/25 hover:bg-sky-500/20 cursor-pointer disabled:opacity-50"
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/12 text-sky-700 dark:text-sky-300 border border-sky-500/25 hover:bg-sky-500/20 cursor-pointer disabled:opacity-50"
             >
               <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Trả lời Q&A</span>
@@ -527,7 +527,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
                 setSelectedIssueHistId(null);
                 runAgent('find_similar', sessionKey);
               }}
-              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-amber-500/12 text-amber-300 border border-amber-500/25 hover:bg-amber-500/20 cursor-pointer disabled:opacity-50"
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25 hover:bg-amber-500/20 cursor-pointer disabled:opacity-50"
             >
               <Search className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Issue tương tự</span>
@@ -539,7 +539,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
                 setSelectedIssueHistId(null);
                 runAgent('summarize', sessionKey);
               }}
-              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/12 text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
             >
               <Layers className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Tóm tắt luồng</span>
@@ -669,7 +669,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
           activeBatchHistoryItem && (
             <div className="rounded-lg p-3 bg-[var(--bg-app)] border border-[var(--border-subtle)] text-xs">
               <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-[var(--border-subtle)]/50">
-                <span className="text-[11px] font-medium text-pink-300">
+                <span className="text-[11px] font-medium text-pink-700 dark:text-pink-300">
                   Báo cáo tổng hợp · {fmtTime(activeBatchHistoryItem.created_at)} ({activeBatchHistoryItem.issue_count} issues
                   {activeBatchHistoryItem.incremental ? ' · Tổng kết gộp' : ''})
                 </span>

@@ -647,7 +647,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
               type="button"
               onClick={handleUseExplorerFolder}
               title="Lấy thư mục đang mở trên tab Explorer hiện tại"
-              className="px-1.5 py-0.5 rounded text-[10px] bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 cursor-pointer"
+              className="px-1.5 py-0.5 rounded text-[10px] bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/25 cursor-pointer"
             >
               Tab hiện tại
             </button>
@@ -895,7 +895,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                               {analyzedStatus === 'analyzed' && (
                                 <span
                                   title="Đã phân tích"
-                                  className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9px] bg-emerald-500/15 text-emerald-400"
+                                  className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
                                 >
                                   <CheckCircle2 className="w-2.5 h-2.5" />
                                   Đã xong
@@ -904,7 +904,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                               {analyzedStatus === 'updated' && (
                                 <span
                                   title="Có cập nhật mới từ sau lần phân tích trước"
-                                  className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9px] bg-amber-500/15 text-amber-300"
+                                  className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9px] bg-amber-500/15 text-amber-700 dark:text-amber-300"
                                 >
                                   <Clock className="w-2.5 h-2.5" />
                                   Mới sửa
@@ -913,9 +913,9 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                               <span
                                 className={`px-1.5 py-0.2 rounded text-[10px] font-medium ${
                                   kind === 'bug'
-                                    ? 'bg-rose-500/15 text-rose-300'
+                                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                                     : kind === 'qa'
-                                    ? 'bg-sky-500/15 text-sky-300'
+                                    ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
                                     : 'bg-slate-500/20 text-[var(--text-secondary)]'
                                 }`}
                               >
@@ -1242,7 +1242,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                                 <User className="w-3 h-3 text-[var(--accent)]" />
                                 {j.user}
                                 {j.private_notes && (
-                                  <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 text-amber-300">
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 text-amber-700 dark:text-amber-300">
                                     Private
                                   </span>
                                 )}
