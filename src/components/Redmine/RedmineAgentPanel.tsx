@@ -52,6 +52,15 @@ interface RedmineAgentPanelProps {
   batchTriggerCount: number;
   fetchingBatchAll?: boolean;
   onInspectIssue?: (issueId: number) => void;
+  previousBatchSummary?: string | null;
+  alreadyAnalyzedCount?: number;
+  batchIncremental?: boolean;
+  onAnalysisCompleted?: (info: {
+    mode: RedmineAgentMode;
+    issueId: number | null;
+    batchIssues: RedmineIssueSummary[];
+    finalMarkdown: string;
+  }) => void;
 }
 
 function emptySession(): IssueAgentSession {
@@ -72,6 +81,10 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
   batchTriggerCount,
   fetchingBatchAll = false,
   onInspectIssue,
+  previousBatchSummary = null,
+  alreadyAnalyzedCount = 0,
+  batchIncremental = false,
+  onAnalysisCompleted,
 }) => {
   const aiConfig = useExplorerStore((s) => s.aiConfig);
   const openAiSettings = useExplorerStore((s) => s.openAiSettings);
@@ -84,6 +97,18 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
   const [viewScope, setViewScope] = useState<'issue' | 'batch'>('issue');
 
   const activeRequestsRef = useRef<Map<string, string>>(new Map());
+  const requestMetaRef = useRef<
+    Map<
+      string,
+      {
+        mode: RedmineAgentMode;
+        issueId: number | null;
+        batchIssues: RedmineIssueSummary[];
+      }
+    >
+  >(new Map());
+  const onAnalysisCompletedRef = useRef(onAnalysisCompleted);
+  onAnalysisCompletedRef.current = onAnalysisCompleted;
   const lastBatchTriggerRef = useRef<number>(0);
 
   const sessionKey =
@@ -139,6 +164,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
           }
           if (ev.kind === 'error') {
             activeRequestsRef.current.delete(ev.request_id);
+            requestMetaRef.current.delete(ev.request_id);
             return {
               ...prev,
               [targetKey]: {
@@ -150,7 +176,19 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
           }
           if (ev.kind === 'done') {
             activeRequestsRef.current.delete(ev.request_id);
+            const meta = requestMetaRef.current.get(ev.request_id);
+            requestMetaRef.current.delete(ev.request_id);
             const finalText = cur.streamingText.trim();
+            if (meta && finalText) {
+              setTimeout(() => {
+                onAnalysisCompletedRef.current?.({
+                  mode: meta.mode,
+                  issueId: meta.issueId,
+                  batchIssues: meta.batchIssues,
+                  finalMarkdown: finalText,
+                });
+              }, 0);
+            }
             const nextMsgs = finalText
               ? [...cur.messages, { role: 'assistant' as const, content: finalText }]
               : cur.messages;
@@ -201,6 +239,11 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
 
     const reqId = genId('rm-agent');
     activeRequestsRef.current.set(reqId, targetKey);
+    requestMetaRef.current.set(reqId, {
+      mode,
+      issueId: mode === 'batch_triage' ? null : selectedIssue?.id ?? null,
+      batchIssues: mode === 'batch_triage' ? batchIssues : [],
+    });
 
     const prevSession = sessions[targetKey] ?? emptySession();
     const historyToSend = mode === 'chat' ? prevSession.messages : [];
@@ -234,9 +277,14 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
         user_prompt: customPrompt ?? null,
         history: historyToSend,
         max_steps: mode === 'batch_triage' ? 4 : 8,
+        previous_summary:
+          mode === 'batch_triage' && batchIncremental ? previousBatchSummary : null,
+        already_analyzed_count:
+          mode === 'batch_triage' && batchIncremental ? alreadyAnalyzedCount : null,
       });
     } catch (err) {
       activeRequestsRef.current.delete(reqId);
+      requestMetaRef.current.delete(reqId);
       setSessions((prev) => ({
         ...prev,
         [targetKey]: {

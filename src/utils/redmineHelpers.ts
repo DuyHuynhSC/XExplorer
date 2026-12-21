@@ -1,4 +1,5 @@
 import type {
+  RedmineAnalyzedScopeState,
   RedmineCustomFieldDef,
   RedmineFilterRule,
   RedmineIssueDetail,
@@ -232,4 +233,50 @@ export function formatFileBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export type IssueAnalyzedStatus = 'new' | 'updated' | 'analyzed';
+
+export function getAnalyzedScopeKey(profileId: string, projectId: string): string {
+  return `${profileId}::${projectId.trim() || '__all__'}`;
+}
+
+export function getIssueAnalyzedStatus(
+  issue: Pick<RedmineIssueSummary, 'id' | 'updated_on'>,
+  scopeState?: RedmineAnalyzedScopeState | null,
+): IssueAnalyzedStatus {
+  const rec = scopeState?.issues?.[String(issue.id)];
+  if (!rec) return 'new';
+  if (issue.updated_on && rec.updated_on && issue.updated_on !== rec.updated_on) {
+    return 'updated';
+  }
+  return 'analyzed';
+}
+
+export function partitionAnalyzedIssues(
+  issues: RedmineIssueSummary[],
+  scopeState?: RedmineAnalyzedScopeState | null,
+): {
+  pendingIssues: RedmineIssueSummary[];
+  newCount: number;
+  updatedCount: number;
+  analyzedCount: number;
+} {
+  const pendingIssues: RedmineIssueSummary[] = [];
+  let newCount = 0;
+  let updatedCount = 0;
+  let analyzedCount = 0;
+
+  for (const it of issues) {
+    const status = getIssueAnalyzedStatus(it, scopeState);
+    if (status === 'analyzed') {
+      analyzedCount += 1;
+    } else {
+      pendingIssues.push(it);
+      if (status === 'updated') updatedCount += 1;
+      else newCount += 1;
+    }
+  }
+
+  return { pendingIssues, newCount, updatedCount, analyzedCount };
 }

@@ -6,9 +6,12 @@ import {
   createDefaultFilters,
   defaultOperatorForKind,
   getAllAvailableFilterFields,
+  getAnalyzedScopeKey,
+  getIssueAnalyzedStatus,
   isLikelyUnansweredQa,
   linkifyRedmineTickets,
   mergeCustomFieldDefs,
+  partitionAnalyzedIssues,
 } from './redmineHelpers';
 
 function makeIssue(overrides: Partial<RedmineIssueSummary> = {}): RedmineIssueSummary {
@@ -168,5 +171,35 @@ describe('redmineHelpers', () => {
     expect(out).toContain('Inline `#99999`');
     expect(out).toContain('&#123;');
     expect(out).toContain('const ticket = "#11111";');
+  });
+
+  it('tracks analyzed, updated, and new issue statuses correctly', () => {
+    expect(getAnalyzedScopeKey('p1', '')).toBe('p1::__all__');
+    expect(getAnalyzedScopeKey('p1', 'proj-a')).toBe('p1::proj-a');
+
+    const issues = [
+      makeIssue({ id: 1, updated_on: '2026-12-20T08:00:00Z' }),
+      makeIssue({ id: 2, updated_on: '2026-12-21T10:00:00Z' }),
+      makeIssue({ id: 3, updated_on: '2026-12-21T11:00:00Z' }),
+    ];
+    const scopeState = {
+      issues: {
+        '1': { issue_id: 1, updated_on: '2026-12-20T08:00:00Z', analyzed_at: 1000, mode: 'batch_triage' as const },
+        '2': { issue_id: 2, updated_on: '2026-12-20T08:00:00Z', analyzed_at: 1000, mode: 'batch_triage' as const },
+      },
+      last_batch_report: '## 1. Tổng quan',
+      last_batch_at: 1000,
+      last_batch_count: 2,
+    };
+
+    expect(getIssueAnalyzedStatus(issues[0], scopeState)).toBe('analyzed');
+    expect(getIssueAnalyzedStatus(issues[1], scopeState)).toBe('updated');
+    expect(getIssueAnalyzedStatus(issues[2], scopeState)).toBe('new');
+
+    const part = partitionAnalyzedIssues(issues, scopeState);
+    expect(part.analyzedCount).toBe(1);
+    expect(part.updatedCount).toBe(1);
+    expect(part.newCount).toBe(1);
+    expect(part.pendingIssues.map((x) => x.id)).toEqual([2, 3]);
   });
 });

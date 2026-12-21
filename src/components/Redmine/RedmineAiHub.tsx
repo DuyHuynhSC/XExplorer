@@ -3,8 +3,10 @@ import { open as openFolderDialog } from '@tauri-apps/plugin-dialog';
 import {
   Bot,
   Bug,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Cpu,
   ExternalLink,
   FileText,
@@ -17,6 +19,7 @@ import {
   MessageSquare,
   Paperclip,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings2,
   Sparkles,
@@ -26,6 +29,9 @@ import {
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type {
+  RedmineAgentMode,
+  RedmineAnalyzedScopeState,
+  RedmineAnalyzedStore,
   RedmineAttachment,
   RedmineAttachmentContent,
   RedmineFilterPreset,
@@ -43,6 +49,9 @@ import {
   createDefaultFilters,
   formatFileBytes,
   formatRedmineDate,
+  getAnalyzedScopeKey,
+  getIssueAnalyzedStatus,
+  partitionAnalyzedIssues,
 } from '../../utils/redmineHelpers';
 import { RedmineAgentPanel } from './RedmineAgentPanel';
 import { RedmineFilterBuilder } from './RedmineFilterBuilder';
@@ -81,7 +90,10 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
   const [useWorkspace, setUseWorkspace] = useState<boolean>(true);
   const [batchTriggerCount, setBatchTriggerCount] = useState(0);
   const [batchAllIssues, setBatchAllIssues] = useState<RedmineIssueSummary[] | null>(null);
+  const [batchIncremental, setBatchIncremental] = useState(false);
   const [fetchingBatchAll, setFetchingBatchAll] = useState(false);
+  const [analyzedStore, setAnalyzedStore] = useState<RedmineAnalyzedStore>({});
+  const [hideAnalyzed, setHideAnalyzed] = useState(false);
 
   const [listCollapsed, setListCollapsed] = useState(false);
   const [detailCollapsed, setDetailCollapsed] = useState(false);
@@ -100,8 +112,16 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
     Promise.all([
       tauriApi.loadRedmineProfiles(),
       tauriApi.loadRedmineFilterPresets(),
+      tauriApi.loadAppData('redmine_analyzed_state'),
     ])
-      .then(([loadedProfiles, loadedPresets]) => {
+      .then(([loadedProfiles, loadedPresets, analyzedRaw]) => {
+        if (analyzedRaw) {
+          try {
+            setAnalyzedStore(JSON.parse(analyzedRaw) as RedmineAnalyzedStore);
+          } catch {
+            // ignore corrupted json
+          }
+        }
         setProfiles(loadedProfiles);
         setPresets(loadedPresets);
         if (loadedProfiles.length > 0) {
@@ -313,41 +333,173 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
     }
   };
 
-  const handleRunBatchAll = async () => {
+  const scopeKey = activeProfile
+    ? getAnalyzedScopeKey(activeProfile.id, selectedProjectId)
+    : '__none__';
+  const currentScopeState: RedmineAnalyzedScopeState = analyzedStore[scopeKey] ?? {
+    issues: {},
+    last_batch_report: null,
+    last_batch_at: null,
+    last_batch_count: 0,
+  };
+
+  const persistAnalyzedStore = useCallback(
+    (next: RedmineAnalyzedStore) => {
+      setAnalyzedStore(next);
+      if (isTauri()) {
+        tauriApi
+          .saveAppData('redmine_analyzed_state', JSON.stringify(next))
+          .catch(() => {});
+      }
+    },
+    [],
+  );
+
+  const handleAnalysisCompleted = useCallback(
+    (info: {
+      mode: RedmineAgentMode;
+      issueId: number | null;
+      batchIssues: RedmineIssueSummary[];
+      finalMarkdown: string;
+    }) => {
+      if (!activeProfile) return;
+      const now = Date.now();
+      const prevScope: RedmineAnalyzedScopeState = analyzedStore[scopeKey] ?? {
+        issues: {},
+        last_batch_report: null,
+        last_batch_at: null,
+        last_batch_count: 0,
+      };
+      const nextIssues = { ...prevScope.issues };
+
+      if (info.mode === 'batch_triage') {
+        for (const it of info.batchIssues) {
+          nextIssues[String(it.id)] = {
+            issue_id: it.id,
+            updated_on: it.updated_on,
+            analyzed_at: now,
+            mode: 'batch_triage',
+          };
+        }
+        persistAnalyzedStore({
+          ...analyzedStore,
+          [scopeKey]: {
+            issues: nextIssues,
+            last_batch_report: info.finalMarkdown,
+            last_batch_at: now,
+            last_batch_count: Object.keys(nextIssues).length,
+          },
+        });
+      } else if (info.issueId) {
+        const found =
+          (issueDetail?.summary.id === info.issueId ? issueDetail.summary : null) ??
+          issues.find((x) => x.id === info.issueId) ??
+          batchAllIssues?.find((x) => x.id === info.issueId);
+        nextIssues[String(info.issueId)] = {
+          issue_id: info.issueId,
+          updated_on: found?.updated_on ?? '',
+          analyzed_at: now,
+          mode: info.mode,
+        };
+        persistAnalyzedStore({
+          ...analyzedStore,
+          [scopeKey]: {
+            ...prevScope,
+            issues: nextIssues,
+          },
+        });
+      }
+    },
+    [activeProfile, analyzedStore, scopeKey, persistAnalyzedStore, issueDetail, issues, batchAllIssues],
+  );
+
+  const handleResetAnalyzed = async () => {
+    const count = Object.keys(currentScopeState.issues).length;
+    if (count === 0 && !currentScopeState.last_batch_report) return;
+    const ok = await useExplorerStore.getState().confirmAction({
+      title: 'Xóa dấu đã phân tích',
+      message: `Xóa trạng thái đã phân tích (${count} issues) và báo cáo tổng kết cũ cho project này?`,
+      confirmLabel: 'Xóa dấu',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    const next = { ...analyzedStore };
+    delete next[scopeKey];
+    persistAnalyzedStore(next);
+    pushToast('info', 'Đã xóa dấu các issues đã phân tích.');
+  };
+
+  const handleRunBatchAll = async (forceFull = false) => {
     if (!activeProfile || !isTauri() || fetchingBatchAll) return;
-    if (totalCount <= issues.length) {
-      setBatchAllIssues(issues);
+
+    let allList: RedmineIssueSummary[] = issues;
+    if (totalCount > issues.length) {
+      setFetchingBatchAll(true);
+      try {
+        const res = await tauriApi.redmineListAllIssues(
+          activeProfile,
+          {
+            project_id: selectedProjectId || null,
+            query_id: selectedQueryId,
+            search_text: searchText.trim() || null,
+            filters,
+            sort: 'updated_on:desc',
+            offset: 0,
+            limit: 100,
+          },
+          20,
+        );
+        allList = res.issues;
+        pushToast(
+          res.truncated ? 'info' : 'success',
+          res.truncated
+            ? `Đã gom ${res.issues.length}/${res.total_count} issues (${res.requests_made} requests — đạt giới hạn an toàn 20 requests).`
+            : `Đã gom toàn bộ ${res.issues.length} issues (${res.requests_made} requests).`,
+        );
+      } catch (err) {
+        pushToast('error', String(err));
+        setFetchingBatchAll(false);
+        return;
+      } finally {
+        setFetchingBatchAll(false);
+      }
+    }
+
+    if (forceFull || !currentScopeState.last_batch_report) {
+      setBatchIncremental(false);
+      setBatchAllIssues(allList);
       setBatchTriggerCount((c) => c + 1);
       return;
     }
 
-    setFetchingBatchAll(true);
-    try {
-      const res = await tauriApi.redmineListAllIssues(
-        activeProfile,
-        {
-          project_id: selectedProjectId || null,
-          query_id: selectedQueryId,
-          search_text: searchText.trim() || null,
-          filters,
-          sort: 'updated_on:desc',
-          offset: 0,
-          limit: 100,
-        },
-        20,
-      );
-      setBatchAllIssues(res.issues);
+    const { pendingIssues, newCount, updatedCount, analyzedCount } =
+      partitionAnalyzedIssues(allList, currentScopeState);
+
+    if (pendingIssues.length === 0) {
+      const ok = await useExplorerStore.getState().confirmAction({
+        title: 'Tất cả issues đã được phân tích',
+        message: `Toàn bộ ${allList.length} issues hiện tại đều đã có trong báo cáo tổng kết gần nhất. Bạn có muốn phân tích lại toàn bộ từ đầu không?`,
+        confirmLabel: 'Phân tích lại toàn bộ',
+      });
+      if (!ok) return;
+      setBatchIncremental(false);
+      setBatchAllIssues(allList);
+      setBatchTriggerCount((c) => c + 1);
+      return;
+    }
+
+    if (analyzedCount > 0) {
+      setBatchIncremental(true);
+      setBatchAllIssues(pendingIssues);
       pushToast(
-        res.truncated ? 'info' : 'success',
-        res.truncated
-          ? `Đã gom ${res.issues.length}/${res.total_count} issues (${res.requests_made} requests — đạt giới hạn an toàn 20 requests).`
-          : `Đã gom toàn bộ ${res.issues.length} issues (${res.requests_made} requests).`,
+        'info',
+        `Phát hiện ${newCount} issue mới, ${updatedCount} issue cập nhật (giữ nguyên ${analyzedCount} đã phân tích) — đang tổng kết gộp...`,
       );
       setBatchTriggerCount((c) => c + 1);
-    } catch (err) {
-      pushToast('error', String(err));
-    } finally {
-      setFetchingBatchAll(false);
+    } else {
+      setBatchIncremental(false);
+      setBatchAllIssues(allList);
+      setBatchTriggerCount((c) => c + 1);
     }
   };
 
@@ -470,20 +622,35 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleRunBatchAll}
-            disabled={(issues.length === 0 && totalCount === 0) || fetchingBatchAll}
-            title="Tải toàn bộ issues theo bộ lọc hiện tại (tối đa 20 requests) và phân tích bằng AI"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-pink-600/90 text-white hover:bg-pink-600 cursor-pointer disabled:opacity-40"
-          >
-            {fetchingBatchAll ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5" />
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleRunBatchAll(false)}
+              disabled={(issues.length === 0 && totalCount === 0) || fetchingBatchAll}
+              title="Chỉ phân tích các issues mới/cập nhật và tổng kết gộp với báo cáo trước (tối đa 20 requests)"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-pink-600/90 text-white hover:bg-pink-600 cursor-pointer disabled:opacity-40"
+            >
+              {fetchingBatchAll ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              {currentScopeState.last_batch_report
+                ? `Phân tích mới & Tổng kết (${totalCount || issues.length})`
+                : `Phân tích tất cả (${totalCount || issues.length})`}
+            </button>
+            {(Object.keys(currentScopeState.issues).length > 0 ||
+              currentScopeState.last_batch_report) && (
+              <button
+                type="button"
+                onClick={handleResetAnalyzed}
+                title="Xóa dấu đã phân tích để phân tích lại từ đầu"
+                className="p-1.5 rounded-md border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-rose-400 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
             )}
-            Phân tích tất cả ({totalCount || issues.length})
-          </button>
+          </div>
         </div>
       </header>
 
@@ -576,9 +743,21 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                       <Menu className="w-4 h-4" />
                     </button>
                     <span className="text-xs font-semibold truncate">
-                      Danh sách Issues ({totalCount || issues.length})
+                      Issues ({totalCount || issues.length})
                     </span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setHideAnalyzed((v) => !v)}
+                    title="Ẩn/hiện các issues đã phân tích"
+                    className={`px-1.5 py-0.5 rounded text-[10px] border cursor-pointer shrink-0 ${
+                      hideAnalyzed
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)] font-medium'
+                        : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    {hideAnalyzed ? 'Đang ẩn đã xong' : 'Chưa xong'}
+                  </button>
                 </div>
                 <form
                   onSubmit={(e) => {
@@ -634,8 +813,15 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                       Không có issue nào khớp bộ lọc hiện tại.
                     </div>
                   ) : (
-                    issues.map((it) => {
+                    issues
+                      .filter(
+                        (it) =>
+                          !hideAnalyzed ||
+                          getIssueAnalyzedStatus(it, currentScopeState) !== 'analyzed',
+                      )
+                      .map((it) => {
                       const kind = classifyIssueKind(it);
+                      const analyzedStatus = getIssueAnalyzedStatus(it, currentScopeState);
                       const active = selectedIssueId === it.id;
                       return (
                         <button
@@ -645,6 +831,8 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                           className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
                             active
                               ? 'bg-[var(--bg-active)]'
+                              : analyzedStatus === 'analyzed'
+                              ? 'opacity-70 hover:opacity-100 hover:bg-[var(--bg-hover)]'
                               : 'hover:bg-[var(--bg-hover)]'
                           }`}
                         >
@@ -653,6 +841,24 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                               <span className="text-[11px] font-mono font-semibold text-[var(--accent)]">
                                 #{it.id}
                               </span>
+                              {analyzedStatus === 'analyzed' && (
+                                <span
+                                  title="Đã phân tích"
+                                  className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9px] bg-emerald-500/15 text-emerald-400"
+                                >
+                                  <CheckCircle2 className="w-2.5 h-2.5" />
+                                  Đã xong
+                                </span>
+                              )}
+                              {analyzedStatus === 'updated' && (
+                                <span
+                                  title="Có cập nhật mới từ sau lần phân tích trước"
+                                  className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9px] bg-amber-500/15 text-amber-300"
+                                >
+                                  <Clock className="w-2.5 h-2.5" />
+                                  Mới sửa
+                                </span>
+                              )}
                               <span
                                 className={`px-1.5 py-0.2 rounded text-[10px] font-medium ${
                                   kind === 'bug'
@@ -744,6 +950,10 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                 batchTriggerCount={batchTriggerCount}
                 fetchingBatchAll={fetchingBatchAll}
                 onInspectIssue={handleSelectIssue}
+                previousBatchSummary={currentScopeState.last_batch_report}
+                alreadyAnalyzedCount={Object.keys(currentScopeState.issues).length}
+                batchIncremental={batchIncremental}
+                onAnalysisCompleted={handleAnalysisCompleted}
               />
             </main>
 

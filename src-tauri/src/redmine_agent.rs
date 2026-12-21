@@ -568,7 +568,29 @@ fn format_batch_context(issues: &[RedmineIssueSummary], max_chars: usize) -> Str
     joined.chars().take(budget).collect()
 }
 
-fn build_system_prompt(mode: &str, has_workspace: bool) -> String {
+pub fn format_incremental_batch_context(
+    new_issues: &[RedmineIssueSummary],
+    previous_summary: &str,
+    prev_count: usize,
+    max_chars: usize,
+) -> String {
+    let budget = max_chars.max(24_000);
+    let prev_budget = (budget * 45) / 100;
+    let new_budget = budget.saturating_sub(prev_budget).max(8_000);
+
+    let prev_trim: String = previous_summary.trim().chars().take(prev_budget).collect();
+    let new_block = format_batch_context(new_issues, new_budget);
+
+    format!(
+        "=== BÁO CÁO TỔNG KẾT TRƯỚC ĐÓ (ĐÃ PHÂN TÍCH {} ISSUES) ===\n{}\n\n=== DANH SÁCH {} ISSUES MỚI / CẬP NHẬT CHƯA PHÂN TÍCH ===\n{}",
+        prev_count,
+        prev_trim,
+        new_issues.len(),
+        new_block
+    )
+}
+
+fn build_system_prompt(mode: &str, has_workspace: bool, is_incremental: bool) -> String {
     let tools_desc = if has_workspace {
         r#"Bạn có thể gọi các tool sau để điều tra trước khi kết luận:
 1. search_code: {"query": "chuỗi hoặc regex", "is_regex": false, "file_ext": "ts,cs,rs", "max_results": 20}
@@ -689,11 +711,17 @@ BẮT BUỘC trình bày kết quả theo ĐÚNG cấu trúc Markdown sau (giữ
         _ => "Nhiệm vụ: Trả lời chính xác câu hỏi của kỹ sư dựa trên thông tin Issue, lịch sử Journals, Attachments và Source Code workspace (nếu có). Trình bày bằng Markdown rõ ràng, có bảng hoặc gạch đầu dòng mạch lạc, luôn trích dẫn tên file, số dòng hoặc #IssueID khi đề cập.",
     };
 
+    let incremental_note = if mode == "batch_triage" && is_incremental {
+        "\n\nCHẾ ĐỘ TỔNG KẾT GỘP (INCREMENTAL MERGE):\n- Bạn được cung cấp: (1) Báo cáo tổng kết trước đó, và (2) Danh sách các Issues MỚI / CẬP NHẬT.\n- Hãy phân tích các issues mới/cập nhật rồi HỢP NHẤT với báo cáo trước đó thành DUY NHẤT 1 báo cáo tổng kết hoàn chỉnh mới nhất theo đúng 5 mục chuẩn ở trên.\n- Trong `## 1. Tổng quan`, ghi rõ dòng `Issues mới bổ sung đợt này` (+N) và `Tổng lũy kế`.\n- Gắn nhãn `[MỚI]` cạnh mã `#ID` của các ticket mới bổ sung ở các bảng."
+    } else {
+        ""
+    };
+
     format!(
         r#"Bạn là AI Agent kỹ thuật chuyên phân tích lỗi phần mềm và hỗ trợ Q&A trên hệ thống Redmine.
 Luôn trả lời bằng TIẾNG VIỆT, giữ nguyên các thuật ngữ kỹ thuật (stacktrace, null pointer, async/await, API, schema...).
 
-{}
+{}{}
 
 {}
 
@@ -705,7 +733,7 @@ QUY TẮC GIAO THỨC (BẮT BUỘC TUÂN THỦ):
    - TUYỆT ĐỐI KHÔNG bọc câu trả lời cuối cùng trong JSON (`{{"thought": ..., "final_answer": ...}}`).
    - Tuân thủ chính xác các tiêu đề `##` và cấu trúc bảng đã quy định ở trên để kết quả luôn đồng nhất.
 3. Không bịa đặt tên file, số dòng code hay nội dung không có trong dữ liệu thực tế."#,
-        mode_instruction, tools_desc
+        mode_instruction, incremental_note, tools_desc
     )
 }
 
@@ -769,8 +797,24 @@ async fn execute_agent_loop(
         Some(req.profile.default_project_id.trim().to_string())
     };
 
+    let prev_summary = req
+        .previous_summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let is_incremental = req.mode == "batch_triage" && prev_summary.is_some();
+
     let context_block = if req.mode == "batch_triage" {
-        format_batch_context(&req.batch_issues, max_chars)
+        if let Some(prev) = prev_summary {
+            format_incremental_batch_context(
+                &req.batch_issues,
+                prev,
+                req.already_analyzed_count.unwrap_or(0),
+                max_chars,
+            )
+        } else {
+            format_batch_context(&req.batch_issues, max_chars)
+        }
     } else if let Some(issue_id) = req.issue_id {
         emit_event(
             &app,
@@ -814,7 +858,7 @@ async fn execute_agent_loop(
     let mut messages = vec![
         AiMessage {
             role: "system".to_string(),
-            content: build_system_prompt(&req.mode, has_workspace),
+            content: build_system_prompt(&req.mode, has_workspace, is_incremental),
         },
         AiMessage {
             role: "user".to_string(),
@@ -1327,5 +1371,37 @@ mod tests {
             }
             _ => panic!("Expected FinalAnswer from malformed JSON"),
         }
+    }
+
+    #[test]
+    fn test_format_incremental_batch_context() {
+        let issue = RedmineIssueSummary {
+            id: 999,
+            project: None,
+            tracker: Some(crate::models::RedmineNamedRef { id: 1, name: "Bug".into() }),
+            status: Some(crate::models::RedmineNamedRef { id: 1, name: "New".into() }),
+            priority: None,
+            author: None,
+            assigned_to: None,
+            category: None,
+            fixed_version: None,
+            subject: "New bug after first batch".into(),
+            description: String::new(),
+            done_ratio: 0,
+            created_on: String::new(),
+            updated_on: "2026-12-21T10:00:00Z".into(),
+            custom_fields: vec![],
+            notes_count: None,
+        };
+        let out = format_incremental_batch_context(
+            &[issue],
+            "## 1. Tổng quan\n| Tổng | 10 |",
+            10,
+            24000,
+        );
+        assert!(out.contains("ĐÃ PHÂN TÍCH 10 ISSUES"));
+        assert!(out.contains("## 1. Tổng quan"));
+        assert!(out.contains("1 ISSUES MỚI / CẬP NHẬT CHƯA PHÂN TÍCH"));
+        assert!(out.contains("#999"));
     }
 }

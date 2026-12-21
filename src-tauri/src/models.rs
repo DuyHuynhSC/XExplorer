@@ -955,6 +955,10 @@ pub struct RedmineAgentRequest {
     pub user_prompt: Option<String>,
     pub history: Vec<AiMessage>,
     pub max_steps: Option<usize>,
+    #[serde(default)]
+    pub previous_summary: Option<String>,
+    #[serde(default)]
+    pub already_analyzed_count: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

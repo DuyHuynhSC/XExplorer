@@ -1022,7 +1022,25 @@ export interface RedmineAgentRequest {
   user_prompt: string | null;
   history: AiMessage[];
   max_steps: number | null;
+  previous_summary?: string | null;
+  already_analyzed_count?: number | null;
 }
+
+export interface RedmineAnalyzedIssueRecord {
+  issue_id: number;
+  updated_on: string;
+  analyzed_at: number;
+  mode: RedmineAgentMode;
+}
+
+export interface RedmineAnalyzedScopeState {
+  issues: Record<string, RedmineAnalyzedIssueRecord>;
+  last_batch_report: string | null;
+  last_batch_at: number | null;
+  last_batch_count: number;
+}
+
+export type RedmineAnalyzedStore = Record<string, RedmineAnalyzedScopeState>;
 
 export interface RedmineAgentEvent {
   request_id: string;
