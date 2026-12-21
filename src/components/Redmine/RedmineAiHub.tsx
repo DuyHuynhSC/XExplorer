@@ -89,6 +89,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
   const [workspacePath, setWorkspacePath] = useState<string>('');
   const [useWorkspace, setUseWorkspace] = useState<boolean>(true);
   const [batchTriggerCount, setBatchTriggerCount] = useState(0);
+  const [issueTabTriggerCount, setIssueTabTriggerCount] = useState(0);
   const [batchAllIssues, setBatchAllIssues] = useState<RedmineIssueSummary[] | null>(null);
   const [batchIncremental, setBatchIncremental] = useState(false);
   const [fetchingBatchAll, setFetchingBatchAll] = useState(false);
@@ -381,6 +382,14 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
             mode: 'batch_triage',
           };
         }
+        const prevHist = prevScope.batch_history ?? [];
+        const newEntry = {
+          id: `bh_${now.toString(36)}`,
+          created_at: now,
+          issue_count: Object.keys(nextIssues).length,
+          incremental: batchIncremental,
+          report_markdown: info.finalMarkdown,
+        };
         persistAnalyzedStore({
           ...analyzedStore,
           [scopeKey]: {
@@ -388,6 +397,8 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
             last_batch_report: info.finalMarkdown,
             last_batch_at: now,
             last_batch_count: Object.keys(nextIssues).length,
+            batch_history: [newEntry, ...prevHist].slice(0, 20),
+            issue_history: prevScope.issue_history ?? {},
           },
         });
       } else if (info.issueId) {
@@ -401,16 +412,56 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
           analyzed_at: now,
           mode: info.mode,
         };
+        const prevIssueHistMap = prevScope.issue_history ?? {};
+        const prevList = prevIssueHistMap[String(info.issueId)] ?? [];
+        const newIssueEntry = {
+          id: `ih_${now.toString(36)}`,
+          issue_id: info.issueId,
+          mode: info.mode,
+          created_at: now,
+          report_markdown: info.finalMarkdown,
+        };
         persistAnalyzedStore({
           ...analyzedStore,
           [scopeKey]: {
             ...prevScope,
             issues: nextIssues,
+            issue_history: {
+              ...prevIssueHistMap,
+              [String(info.issueId)]: [newIssueEntry, ...prevList].slice(0, 5),
+            },
           },
         });
       }
     },
-    [activeProfile, analyzedStore, scopeKey, persistAnalyzedStore, issueDetail, issues, batchAllIssues],
+    [
+      activeProfile,
+      analyzedStore,
+      scopeKey,
+      persistAnalyzedStore,
+      issueDetail,
+      issues,
+      batchAllIssues,
+      batchIncremental,
+    ],
+  );
+
+  const handleDeleteBatchHistory = useCallback(
+    (id: string) => {
+      const prevScope = analyzedStore[scopeKey];
+      if (!prevScope) return;
+      const nextHist = (prevScope.batch_history ?? []).filter((h) => h.id !== id);
+      persistAnalyzedStore({
+        ...analyzedStore,
+        [scopeKey]: {
+          ...prevScope,
+          batch_history: nextHist,
+          last_batch_report: nextHist[0]?.report_markdown ?? null,
+          last_batch_at: nextHist[0]?.created_at ?? null,
+        },
+      });
+    },
+    [analyzedStore, scopeKey, persistAnalyzedStore],
   );
 
   const handleResetAnalyzed = async () => {
@@ -953,6 +1004,14 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                 previousBatchSummary={currentScopeState.last_batch_report}
                 alreadyAnalyzedCount={Object.keys(currentScopeState.issues).length}
                 batchIncremental={batchIncremental}
+                batchHistory={currentScopeState.batch_history ?? []}
+                issueHistory={
+                  activeIssueSummary
+                    ? currentScopeState.issue_history?.[String(activeIssueSummary.id)] ?? []
+                    : []
+                }
+                issueTabTriggerCount={issueTabTriggerCount}
+                onDeleteBatchHistory={handleDeleteBatchHistory}
                 onAnalysisCompleted={handleAnalysisCompleted}
               />
             </main>
@@ -992,24 +1051,35 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
                     </span>
                   </div>
                   {issueDetail && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        tauriApi
-                          .openPath(
-                            buildIssueWebUrl(
-                              activeProfile.base_url,
-                              issueDetail.summary.id,
-                            ),
-                          )
-                          .catch(() => {})
-                      }
-                      title="Mở Issue trên trình duyệt"
-                      className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      Mở Web
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setIssueTabTriggerCount((c) => c + 1)}
+                        title="Mở tab Hỏi đáp AI riêng cho issue này"
+                        className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)]/25 cursor-pointer"
+                      >
+                        <Bot className="w-3 h-3" />
+                        Hỏi AI
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          tauriApi
+                            .openPath(
+                              buildIssueWebUrl(
+                                activeProfile.base_url,
+                                issueDetail.summary.id,
+                              ),
+                            )
+                            .catch(() => {})
+                        }
+                        title="Mở Issue trên trình duyệt"
+                        className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Mở Web
+                      </button>
+                    </div>
                   )}
                 </div>
 

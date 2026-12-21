@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Copy,
   FileSearch,
+  History,
   Layers,
   Loader2,
   MessageSquareText,
@@ -22,6 +23,8 @@ import { useExplorerStore } from '../../store/useExplorerStore';
 import type {
   AiMessage,
   RedmineAgentMode,
+  RedmineBatchHistoryEntry,
+  RedmineIssueHistoryEntry,
   RedmineIssueSummary,
   RedmineProfile,
 } from '../../types/explorer';
@@ -55,6 +58,10 @@ interface RedmineAgentPanelProps {
   previousBatchSummary?: string | null;
   alreadyAnalyzedCount?: number;
   batchIncremental?: boolean;
+  batchHistory?: RedmineBatchHistoryEntry[];
+  issueHistory?: RedmineIssueHistoryEntry[];
+  issueTabTriggerCount?: number;
+  onDeleteBatchHistory?: (id: string) => void;
   onAnalysisCompleted?: (info: {
     mode: RedmineAgentMode;
     issueId: number | null;
@@ -84,6 +91,10 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
   previousBatchSummary = null,
   alreadyAnalyzedCount = 0,
   batchIncremental = false,
+  batchHistory = [],
+  issueHistory = [],
+  issueTabTriggerCount = 0,
+  onDeleteBatchHistory,
   onAnalysisCompleted,
 }) => {
   const aiConfig = useExplorerStore((s) => s.aiConfig);
@@ -92,9 +103,12 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
 
   const [sessions, setSessions] = useState<Record<string, IssueAgentSession>>({});
   const [traceOpen, setTraceOpen] = useState(true);
-  const [promptInput, setPromptInput] = useState('');
+  const [batchPromptInput, setBatchPromptInput] = useState('');
+  const [issuePromptInput, setIssuePromptInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [viewScope, setViewScope] = useState<'issue' | 'batch'>('issue');
+  const [activeTab, setActiveTab] = useState<'batch' | 'issue'>('batch');
+  const [selectedBatchHistId, setSelectedBatchHistId] = useState<string | null>(null);
+  const [selectedIssueHistId, setSelectedIssueHistId] = useState<string | null>(null);
 
   const activeRequestsRef = useRef<Map<string, string>>(new Map());
   const requestMetaRef = useRef<
@@ -110,9 +124,10 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
   const onAnalysisCompletedRef = useRef(onAnalysisCompleted);
   onAnalysisCompletedRef.current = onAnalysisCompleted;
   const lastBatchTriggerRef = useRef<number>(0);
+  const lastIssueTriggerRef = useRef<number>(0);
 
   const sessionKey =
-    viewScope === 'batch'
+    activeTab === 'batch'
       ? 'batch_triage'
       : selectedIssue
       ? `issue_${selectedIssue.id}`
@@ -120,11 +135,18 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
 
   const currentSession = sessions[sessionKey] ?? emptySession();
 
+  // Reset selected saved issue history entry when switching issues
   useEffect(() => {
-    if (selectedIssue && viewScope === 'batch' && batchTriggerCount === lastBatchTriggerRef.current) {
-      setViewScope('issue');
+    setSelectedIssueHistId(null);
+  }, [selectedIssue?.id]);
+
+  // Switch to issue tab only when explicitly requested (e.g. clicking "Hỏi AI" button)
+  useEffect(() => {
+    if (issueTabTriggerCount > lastIssueTriggerRef.current) {
+      lastIssueTriggerRef.current = issueTabTriggerCount;
+      setActiveTab('issue');
     }
-  }, [selectedIssue, viewScope, batchTriggerCount]);
+  }, [issueTabTriggerCount]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -299,7 +321,8 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
   useEffect(() => {
     if (batchTriggerCount > lastBatchTriggerRef.current) {
       lastBatchTriggerRef.current = batchTriggerCount;
-      setViewScope('batch');
+      setActiveTab('batch');
+      setSelectedBatchHistId(null);
       if (batchIssues.length > 0) {
         runAgent('batch_triage', 'batch_triage');
       } else {
@@ -327,10 +350,17 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
 
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
-    const q = promptInput.trim();
+    const q = (activeTab === 'batch' ? batchPromptInput : issuePromptInput).trim();
     if (!q || currentSession.running) return;
-    setPromptInput('');
-    runAgent(viewScope === 'batch' ? 'batch_triage' : 'chat', sessionKey, q);
+    if (activeTab === 'batch') {
+      setBatchPromptInput('');
+      setSelectedBatchHistId(null);
+      runAgent('batch_triage', 'batch_triage', q);
+    } else {
+      setIssuePromptInput('');
+      setSelectedIssueHistId(null);
+      runAgent('chat', sessionKey, q);
+    }
   };
 
   const handleCopy = async (id: string, text: string) => {
@@ -343,31 +373,57 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
     }
   };
 
+  const fmtTime = (ms: number) =>
+    new Date(ms).toLocaleString('vi-VN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+  const activeBatchHistoryItem =
+    batchHistory.find((h) => h.id === selectedBatchHistId) ??
+    (currentSession.messages.length === 0 && !currentSession.running
+      ? batchHistory[0] ?? null
+      : null);
+
+  const activeIssueHistoryItem =
+    issueHistory.find((h) => h.id === selectedIssueHistId) ??
+    (currentSession.messages.length === 0 && !currentSession.running
+      ? issueHistory[0] ?? null
+      : null);
+
   return (
     <div className="h-full flex flex-col bg-[var(--bg-elevated)] overflow-hidden">
-      {/* Header */}
-      <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <Bot className="w-4 h-4 text-pink-400 shrink-0" />
-          <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
-            {viewScope === 'batch'
-              ? `Batch Triage (${batchIssues.length} issues)`
-              : selectedIssue
-              ? `AI Agent — #${selectedIssue.id}`
-              : 'Redmine AI Agent'}
-          </span>
+      {/* Header with 2 independent tabs */}
+      <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1 min-w-0">
+          <Bot className="w-4 h-4 text-pink-400 shrink-0 mr-1" />
+          <button
+            type="button"
+            onClick={() => setActiveTab('batch')}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              activeTab === 'batch'
+                ? 'bg-pink-500/20 text-pink-300 border border-pink-500/35'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            Tổng hợp ({batchHistory.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('issue')}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer truncate max-w-[190px] ${
+              activeTab === 'issue'
+                ? 'bg-[var(--accent)]/20 text-[var(--accent)] border border-[var(--accent)]/35'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {selectedIssue ? `Hỏi đáp #${selectedIssue.id}` : 'Hỏi đáp Issue'}
+          </button>
         </div>
 
         <div className="flex items-center gap-1">
-          {viewScope === 'batch' && selectedIssue && (
-            <button
-              type="button"
-              onClick={() => setViewScope('issue')}
-              className="px-2 py-1 rounded text-[11px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              Về #{selectedIssue.id}
-            </button>
-          )}
           {currentSession.messages.length > 0 && !currentSession.running && (
             <button
               type="button"
@@ -377,7 +433,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
                   [sessionKey]: emptySession(),
                 }))
               }
-              title="Xóa lịch sử phân tích"
+              title="Xóa phiên chat hiện tại"
               className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -386,51 +442,147 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
         </div>
       </div>
 
-      {/* Quick Action Modes */}
-      {selectedIssue && viewScope === 'issue' && (
-        <div className="px-3 py-2 border-b border-[var(--border-subtle)] grid grid-cols-2 gap-1.5 shrink-0 bg-[var(--bg-app)]/40">
-          <button
-            type="button"
-            disabled={currentSession.running}
-            onClick={() => runAgent('analyze_bug', sessionKey)}
-            className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-rose-500/12 text-rose-300 border border-rose-500/25 hover:bg-rose-500/20 cursor-pointer disabled:opacity-50"
-          >
-            <Bug className="w-3.5 h-3.5" />
-            Phân tích Lỗi
-          </button>
-          <button
-            type="button"
-            disabled={currentSession.running}
-            onClick={() => runAgent('qa_assist', sessionKey)}
-            className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/12 text-sky-300 border border-sky-500/25 hover:bg-sky-500/20 cursor-pointer disabled:opacity-50"
-          >
-            <MessageSquareText className="w-3.5 h-3.5" />
-            Trả lời Q&A
-          </button>
-          <button
-            type="button"
-            disabled={currentSession.running}
-            onClick={() => runAgent('find_similar', sessionKey)}
-            className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-amber-500/12 text-amber-300 border border-amber-500/25 hover:bg-amber-500/20 cursor-pointer disabled:opacity-50"
-          >
-            <Search className="w-3.5 h-3.5" />
-            Issue tương tự
-          </button>
-          <button
-            type="button"
-            disabled={currentSession.running}
-            onClick={() => runAgent('summarize', sessionKey)}
-            className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/12 text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
-          >
-            <Layers className="w-3.5 h-3.5" />
-            Tóm tắt luồng
-          </button>
+      {/* Tab 1 Sub-header: Batch History Selector */}
+      {activeTab === 'batch' && batchHistory.length > 0 && (
+        <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/50 flex items-center gap-2 shrink-0 overflow-x-auto">
+          <span className="flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] shrink-0">
+            <History className="w-3.5 h-3.5 text-amber-400" />
+            Lịch sử:
+          </span>
+          <div className="flex items-center gap-1.5">
+            {batchHistory.map((h, i) => {
+              const isSelected = activeBatchHistoryItem?.id === h.id && currentSession.messages.length === 0;
+              return (
+                <div
+                  key={h.id}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] border shrink-0 ${
+                    isSelected
+                      ? 'border-pink-500/40 bg-pink-500/15 text-pink-200 font-medium'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedBatchHistId(h.id);
+                      if (currentSession.messages.length > 0 && !currentSession.running) {
+                        setSessions((prev) => ({ ...prev, batch_triage: emptySession() }));
+                      }
+                    }}
+                    className="cursor-pointer"
+                  >
+                    {i === 0 ? 'Mới nhất · ' : ''}
+                    {fmtTime(h.created_at)} ({h.issue_count}
+                    {h.incremental ? ' gộp' : ''})
+                  </button>
+                  {onDeleteBatchHistory && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteBatchHistory(h.id)}
+                      title="Xóa bản lịch sử này"
+                      className="opacity-60 hover:opacity-100 hover:text-rose-400 cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {/* Body: Trace + Chat Messages */}
+      {/* Tab 2 Sub-header: Quick Action Modes & Per-Issue History */}
+      {selectedIssue && activeTab === 'issue' && (
+        <div className="border-b border-[var(--border-subtle)] shrink-0 bg-[var(--bg-app)]/40">
+          <div className="px-3 py-2 grid grid-cols-4 gap-1.5">
+            <button
+              type="button"
+              disabled={currentSession.running}
+              onClick={() => {
+                setSelectedIssueHistId(null);
+                runAgent('analyze_bug', sessionKey);
+              }}
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-rose-500/12 text-rose-300 border border-rose-500/25 hover:bg-rose-500/20 cursor-pointer disabled:opacity-50"
+            >
+              <Bug className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Phân tích Lỗi</span>
+            </button>
+            <button
+              type="button"
+              disabled={currentSession.running}
+              onClick={() => {
+                setSelectedIssueHistId(null);
+                runAgent('qa_assist', sessionKey);
+              }}
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/12 text-sky-300 border border-sky-500/25 hover:bg-sky-500/20 cursor-pointer disabled:opacity-50"
+            >
+              <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Trả lời Q&A</span>
+            </button>
+            <button
+              type="button"
+              disabled={currentSession.running}
+              onClick={() => {
+                setSelectedIssueHistId(null);
+                runAgent('find_similar', sessionKey);
+              }}
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-amber-500/12 text-amber-300 border border-amber-500/25 hover:bg-amber-500/20 cursor-pointer disabled:opacity-50"
+            >
+              <Search className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Issue tương tự</span>
+            </button>
+            <button
+              type="button"
+              disabled={currentSession.running}
+              onClick={() => {
+                setSelectedIssueHistId(null);
+                runAgent('summarize', sessionKey);
+              }}
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/12 text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Tóm tắt luồng</span>
+            </button>
+          </div>
+
+          {issueHistory.length > 0 && (
+            <div className="px-3 pb-1.5 flex items-center gap-1.5 overflow-x-auto">
+              <span className="flex items-center gap-1 text-[10px] text-[var(--text-muted)] shrink-0">
+                <History className="w-3 h-3" />
+                Đã lưu:
+              </span>
+              {issueHistory.map((h) => {
+                const isSelected =
+                  activeIssueHistoryItem?.id === h.id && currentSession.messages.length === 0;
+                return (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedIssueHistId(h.id);
+                      if (currentSession.messages.length > 0 && !currentSession.running) {
+                        setSessions((prev) => ({ ...prev, [sessionKey]: emptySession() }));
+                      }
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[10px] border shrink-0 cursor-pointer ${
+                      isSelected
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)] font-medium'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    {h.mode} · {fmtTime(h.created_at)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Body: Trace + Chat Messages or Saved History */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
-        {!selectedIssue && viewScope === 'issue' && (
+        {activeTab === 'issue' && !selectedIssue && (
           <div className="h-full flex flex-col items-center justify-center text-center text-[var(--text-muted)] px-4">
             <Sparkles className="w-8 h-8 mb-2 opacity-40 text-pink-400" />
             <p className="text-xs">
@@ -438,6 +590,18 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
             </p>
           </div>
         )}
+
+        {activeTab === 'batch' &&
+          !currentSession.running &&
+          currentSession.messages.length === 0 &&
+          !activeBatchHistoryItem && (
+            <div className="h-full flex flex-col items-center justify-center text-center text-[var(--text-muted)] px-4">
+              <Sparkles className="w-8 h-8 mb-2 opacity-40 text-pink-400" />
+              <p className="text-xs">
+                Chưa có báo cáo tổng hợp nào. Bấm nút <strong>Phân tích tất cả</strong> ở thanh trên để gom nhóm lỗi, phân loại bản chất và tổng hợp toàn bộ issues.
+              </p>
+            </div>
+          )}
 
         {/* Agent Trace Timeline */}
         {currentSession.trace.length > 0 && (
@@ -497,6 +661,96 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
             {currentSession.error}
           </div>
         )}
+
+        {/* Saved History Viewer (when no active live messages in current session) */}
+        {currentSession.messages.length === 0 &&
+          !currentSession.running &&
+          activeTab === 'batch' &&
+          activeBatchHistoryItem && (
+            <div className="rounded-lg p-3 bg-[var(--bg-app)] border border-[var(--border-subtle)] text-xs">
+              <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-[var(--border-subtle)]/50">
+                <span className="text-[11px] font-medium text-pink-300">
+                  Báo cáo tổng hợp · {fmtTime(activeBatchHistoryItem.created_at)} ({activeBatchHistoryItem.issue_count} issues
+                  {activeBatchHistoryItem.incremental ? ' · Tổng kết gộp' : ''})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(activeBatchHistoryItem.id, activeBatchHistoryItem.report_markdown)
+                  }
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  {copiedId === activeBatchHistoryItem.id ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-400" />
+                      Đã copy
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      Copy Markdown
+                    </>
+                  )}
+                </button>
+              </div>
+              <MarkdownPreview
+                content={linkifyRedmineTickets(
+                  activeBatchHistoryItem.report_markdown,
+                  profile?.base_url ?? '',
+                )}
+                filePath={workspaceRoot ? `${workspaceRoot}/README.md` : 'redmine-agent.md'}
+                onLinkClick={(href) => {
+                  const m = /\/issues\/(\d+)\b/.exec(href);
+                  if (m) onInspectIssue?.(Number(m[1]));
+                }}
+              />
+            </div>
+          )}
+
+        {currentSession.messages.length === 0 &&
+          !currentSession.running &&
+          activeTab === 'issue' &&
+          selectedIssue &&
+          activeIssueHistoryItem && (
+            <div className="rounded-lg p-3 bg-[var(--bg-app)] border border-[var(--border-subtle)] text-xs">
+              <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-[var(--border-subtle)]/50">
+                <span className="text-[11px] font-medium text-[var(--accent)]">
+                  Kết quả đã lưu ({activeIssueHistoryItem.mode}) ·{' '}
+                  {fmtTime(activeIssueHistoryItem.created_at)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(activeIssueHistoryItem.id, activeIssueHistoryItem.report_markdown)
+                  }
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  {copiedId === activeIssueHistoryItem.id ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-400" />
+                      Đã copy
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      Copy Markdown
+                    </>
+                  )}
+                </button>
+              </div>
+              <MarkdownPreview
+                content={linkifyRedmineTickets(
+                  activeIssueHistoryItem.report_markdown,
+                  profile?.base_url ?? '',
+                )}
+                filePath={workspaceRoot ? `${workspaceRoot}/README.md` : 'redmine-agent.md'}
+                onLinkClick={(href) => {
+                  const m = /\/issues\/(\d+)\b/.exec(href);
+                  if (m) onInspectIssue?.(Number(m[1]));
+                }}
+              />
+            </div>
+          )}
 
         {/* Messages */}
         {currentSession.messages.map((msg, idx) => (
@@ -573,7 +827,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
         )}
       </div>
 
-      {/* Chat input */}
+      {/* Chat input (separate per tab) */}
       <form
         onSubmit={handleSendChat}
         className="p-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/50 shrink-0"
@@ -581,13 +835,19 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
         <div className="flex items-center gap-1.5">
           <input
             type="text"
-            value={promptInput}
-            onChange={(e) => setPromptInput(e.target.value)}
-            disabled={!selectedIssue && viewScope !== 'batch'}
+            value={activeTab === 'batch' ? batchPromptInput : issuePromptInput}
+            onChange={(e) =>
+              activeTab === 'batch'
+                ? setBatchPromptInput(e.target.value)
+                : setIssuePromptInput(e.target.value)
+            }
+            disabled={activeTab === 'issue' ? !selectedIssue : batchIssues.length === 0}
             placeholder={
-              workspaceRoot
-                ? 'Hỏi tiếp AI (đã kết nối source code)...'
-                : 'Hỏi tiếp AI về issue này...'
+              activeTab === 'batch'
+                ? 'Hỏi tiếp về báo cáo tổng hợp...'
+                : workspaceRoot
+                ? `Hỏi đáp riêng về #${selectedIssue?.id ?? ''} (có source code)...`
+                : `Hỏi đáp riêng về #${selectedIssue?.id ?? ''}...`
             }
             className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50"
           />
@@ -603,7 +863,10 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
           ) : (
             <button
               type="submit"
-              disabled={!promptInput.trim() || (!selectedIssue && viewScope !== 'batch')}
+              disabled={
+                !(activeTab === 'batch' ? batchPromptInput : issuePromptInput).trim() ||
+                (activeTab === 'issue' ? !selectedIssue : batchIssues.length === 0)
+              }
               title="Gửi câu hỏi"
               className="p-1.5 rounded-lg bg-[var(--accent)] text-white hover:opacity-90 cursor-pointer disabled:opacity-40"
             >

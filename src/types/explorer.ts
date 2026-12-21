@@ -1033,11 +1033,29 @@ export interface RedmineAnalyzedIssueRecord {
   mode: RedmineAgentMode;
 }
 
+export interface RedmineBatchHistoryEntry {
+  id: string;
+  created_at: number;
+  issue_count: number;
+  incremental: boolean;
+  report_markdown: string;
+}
+
+export interface RedmineIssueHistoryEntry {
+  id: string;
+  issue_id: number;
+  mode: RedmineAgentMode;
+  created_at: number;
+  report_markdown: string;
+}
+
 export interface RedmineAnalyzedScopeState {
   issues: Record<string, RedmineAnalyzedIssueRecord>;
   last_batch_report: string | null;
   last_batch_at: number | null;
   last_batch_count: number;
+  batch_history?: RedmineBatchHistoryEntry[];
+  issue_history?: Record<string, RedmineIssueHistoryEntry[]>;
 }
 
 export type RedmineAnalyzedStore = Record<string, RedmineAnalyzedScopeState>;
