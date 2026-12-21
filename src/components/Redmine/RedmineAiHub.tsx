@@ -54,6 +54,7 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
 
   const [profiles, setProfiles] = useState<RedmineProfile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string>('');
+  const [profileRevision, setProfileRevision] = useState(0);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   const [metadata, setMetadata] = useState<RedmineMetadata | null>(null);
@@ -148,33 +149,35 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
     if (!activeProfile || !isTauri()) return;
     let cancelled = false;
     (async () => {
+      let targetProj = selectedProjectId || activeProfile.default_project_id || '';
       try {
         const meta = await tauriApi.redmineFetchMetadata(activeProfile);
         if (cancelled) return;
         setMetadata(meta);
-        const targetProj =
-          selectedProjectId ||
-          activeProfile.default_project_id ||
-          (meta.projects[0] ? String(meta.projects[0].id) : '');
+        if (!targetProj && meta.projects[0]) {
+          targetProj = meta.projects[0].identifier || String(meta.projects[0].id);
+        }
         if (targetProj !== selectedProjectId) {
           setSelectedProjectId(targetProj);
         }
-        await fetchIssues(
-          activeProfile,
-          targetProj,
-          filters,
-          searchText,
-          selectedQueryId,
-          0,
-        );
       } catch (err) {
         if (!cancelled) pushToast('error', String(err));
       }
+
+      if (cancelled) return;
+      await fetchIssues(
+        activeProfile,
+        targetProj,
+        filters,
+        searchText,
+        selectedQueryId,
+        0,
+      );
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeProfile?.id]);
+  }, [activeProfile?.id, profileRevision]);
 
   // Load project context (versions, categories, members, discovered custom fields)
   useEffect(() => {
@@ -241,13 +244,14 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
   const handleSaveProfiles = async (next: RedmineProfile[], selectId?: string) => {
     await tauriApi.saveRedmineProfiles(next);
     setProfiles(next);
+    setProfileRevision((r) => r + 1);
     if (selectId) {
       setActiveProfileId(selectId);
       const found = next.find((p) => p.id === selectId);
       if (found?.linked_workspace_path) {
         setWorkspacePath(found.linked_workspace_path);
       }
-      if (found?.default_project_id) {
+      if (found?.default_project_id !== undefined) {
         setSelectedProjectId(found.default_project_id);
       }
     }
@@ -364,11 +368,14 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
             className="max-w-[200px] px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
           >
             <option value="">Tất cả Projects</option>
-            {(metadata?.projects ?? []).map((p) => (
-              <option key={p.id} value={String(p.id)}>
-                {p.name}
-              </option>
-            ))}
+            {(metadata?.projects ?? []).map((p) => {
+              const val = p.identifier || String(p.id);
+              return (
+                <option key={`${p.id}-${val}`} value={val}>
+                  {p.name}
+                </option>
+              );
+            })}
           </select>
         </div>
 

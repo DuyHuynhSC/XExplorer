@@ -180,7 +180,7 @@ async fn get_redmine_json(
     if !status.is_success() {
         let txt = resp.text().await.unwrap_or_default();
         let preview: String = txt.chars().take(300).collect();
-        return Err(format!("Redmine trả lỗi HTTP {}: {}", status, preview));
+        return Err(format!("Redmine trả lỗi HTTP {} tại {}: {}", status, url, preview));
     }
 
     resp.json::<Value>()
@@ -577,9 +577,32 @@ pub(crate) async fn search_issues_internal(
 ) -> Result<RedmineIssueListResponse, String> {
     let base = normalize_base_url(&profile.base_url)?;
     let client = build_redmine_client(profile)?;
-    let url = format!("{}/issues.json", base);
     let pairs = build_issues_query_pairs(query);
-    let val = get_redmine_json(&client, profile, &url, Some(&pairs)).await?;
+
+    let pid = query
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let val = if let Some(project_id) = pid {
+        let proj_url = format!("{}/projects/{}/issues.json", base, project_id);
+        let proj_pairs: Vec<(String, String)> = pairs
+            .iter()
+            .filter(|(k, _)| k != "project_id")
+            .cloned()
+            .collect();
+        match get_redmine_json(&client, profile, &proj_url, Some(&proj_pairs)).await {
+            Ok(v) => v,
+            Err(_) => {
+                let global_url = format!("{}/issues.json", base);
+                get_redmine_json(&client, profile, &global_url, Some(&pairs)).await?
+            }
+        }
+    } else {
+        let url = format!("{}/issues.json", base);
+        get_redmine_json(&client, profile, &url, Some(&pairs)).await?
+    };
 
     let issues: Vec<RedmineIssueSummary> = val
         .get("issues")
@@ -711,6 +734,41 @@ pub async fn redmine_test_connection(profile: RedmineProfile) -> Result<String, 
     ))
 }
 
+pub fn extract_projects_from_user_memberships(val: &Value) -> Vec<RedmineProject> {
+    let mut projects = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(arr) = val
+        .get("user")
+        .and_then(|u| u.get("memberships"))
+        .and_then(|m| m.as_array())
+    {
+        for item in arr {
+            if let Some(p) = item.get("project") {
+                if let Some(id) = p.get("id").and_then(|x| x.as_u64()) {
+                    if seen.insert(id) {
+                        projects.push(RedmineProject {
+                            id,
+                            identifier: p
+                                .get("identifier")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            name: p
+                                .get("name")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            parent_id: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    projects.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    projects
+}
+
 #[tauri::command]
 pub async fn redmine_fetch_metadata(profile: RedmineProfile) -> Result<RedmineMetadata, String> {
     let base = normalize_base_url(&profile.base_url)?;
@@ -722,7 +780,7 @@ pub async fn redmine_fetch_metadata(profile: RedmineProfile) -> Result<RedmineMe
     let priorities_url = format!("{}/enumerations/issue_priorities.json", base);
     let cf_url = format!("{}/custom_fields.json", base);
     let queries_url = format!("{}/queries.json?limit=100", base);
-    let user_url = format!("{}/users/current.json", base);
+    let user_url = format!("{}/users/current.json?include=memberships", base);
 
     let (proj_res, trk_res, st_res, prio_res, cf_res, q_res, u_res) = tokio::join!(
         get_redmine_json(&client, &profile, &projects_url, None),
@@ -734,34 +792,57 @@ pub async fn redmine_fetch_metadata(profile: RedmineProfile) -> Result<RedmineMe
         get_redmine_json(&client, &profile, &user_url, None),
     );
 
-    let proj_val = proj_res?;
-    let projects: Vec<RedmineProject> = proj_val
-        .get("projects")
-        .and_then(|x| x.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|p| {
-                    Some(RedmineProject {
-                        id: p.get("id")?.as_u64()?,
-                        identifier: p
-                            .get("identifier")
-                            .and_then(|s| s.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        name: p
-                            .get("name")
-                            .and_then(|s| s.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        parent_id: p
-                            .get("parent")
-                            .and_then(|pr| pr.get("id"))
-                            .and_then(|x| x.as_u64()),
+    let mut projects: Vec<RedmineProject> = match proj_res {
+        Ok(proj_val) => proj_val
+            .get("projects")
+            .and_then(|x| x.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|p| {
+                        Some(RedmineProject {
+                            id: p.get("id")?.as_u64()?,
+                            identifier: p
+                                .get("identifier")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            name: p
+                                .get("name")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            parent_id: p
+                                .get("parent")
+                                .and_then(|pr| pr.get("id"))
+                                .and_then(|x| x.as_u64()),
+                        })
                     })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Err(proj_err) => match &u_res {
+            Ok(user_val) => extract_projects_from_user_memberships(user_val),
+            Err(_) => return Err(proj_err),
+        },
+    };
+
+    let def_pid = profile.default_project_id.trim();
+    if !def_pid.is_empty() {
+        let already_exists = projects
+            .iter()
+            .any(|p| p.identifier == def_pid || p.id.to_string() == def_pid);
+        if !already_exists {
+            projects.insert(
+                0,
+                RedmineProject {
+                    id: def_pid.parse::<u64>().unwrap_or(0),
+                    identifier: def_pid.to_string(),
+                    name: def_pid.to_string(),
+                    parent_id: None,
+                },
+            );
+        }
+    }
 
     let trackers: Vec<RedmineNamedRef> = trk_res
         .ok()
@@ -1226,5 +1307,24 @@ mod tests {
         );
         assert_eq!(discovered[2].id, 19);
         assert!(discovered[2].possible_values.is_empty());
+    }
+
+    #[test]
+    fn test_extract_projects_from_user_memberships() {
+        let user_json = json!({
+            "user": {
+                "id": 5,
+                "login": "dev1",
+                "memberships": [
+                    { "id": 1, "project": { "id": 10, "name": "Beta" } },
+                    { "id": 2, "project": { "id": 2, "name": "Alpha" } },
+                    { "id": 3, "project": { "id": 10, "name": "Beta" } }
+                ]
+            }
+        });
+        let projects = extract_projects_from_user_memberships(&user_json);
+        assert_eq!(projects.len(), 2);
+        assert_eq!(projects[0].name, "Alpha");
+        assert_eq!(projects[1].name, "Beta");
     }
 }
