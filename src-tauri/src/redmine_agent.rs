@@ -283,6 +283,58 @@ pub enum AgentAction {
     },
 }
 
+fn unescape_json_string_content(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => {}
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('/') => out.push('/'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub fn extract_malformed_final_answer(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let key_idx = trimmed.find("\"final_answer\"")?;
+    let after_key = &trimmed[key_idx + "\"final_answer\"".len()..];
+    let colon_idx = after_key.find(':')?;
+    let after_colon = after_key[colon_idx + 1..].trim_start();
+    if !after_colon.starts_with('"') {
+        return None;
+    }
+    let body = &after_colon[1..];
+    let mut end_idx = body.len();
+    if let Some(last_brace) = body.rfind('}') {
+        let before_brace = body[..last_brace].trim_end();
+        if before_brace.ends_with('"') {
+            end_idx = before_brace.len() - 1;
+        }
+    } else if let Some(last_quote) = body.rfind('"') {
+        end_idx = last_quote;
+    }
+    let extracted = unescape_json_string_content(&body[..end_idx]);
+    if extracted.trim().is_empty() {
+        None
+    } else {
+        Some(extracted)
+    }
+}
+
 pub fn parse_agent_action(raw: &str) -> AgentAction {
     let cleaned = extract_json_block(raw);
     if let Ok(v) = serde_json::from_str::<Value>(&cleaned) {
@@ -311,6 +363,13 @@ pub fn parse_agent_action(raw: &str) -> AgentAction {
                 };
             }
         }
+    }
+
+    if let Some(recovered) = extract_malformed_final_answer(&cleaned) {
+        return AgentAction::FinalAnswer {
+            thought: String::new(),
+            answer: recovered,
+        };
     }
 
     AgentAction::FinalAnswer {
@@ -526,12 +585,95 @@ fn build_system_prompt(mode: &str, has_workspace: bool) -> String {
     };
 
     let mode_instruction = match mode {
-        "analyze_bug" => "Nhiệm vụ: Phân tích lỗi (Bug Analysis). Trình bày Markdown tiếng Việt rõ ràng gồm: 1) Tóm tắt lỗi & triệu chứng, 2) Bằng chứng từ log/attachments/codebase (ghi rõ tên file & số dòng nếu đọc được), 3) Nguyên nhân gốc rễ (Root Cause), 4) Đề xuất cách sửa chi tiết, 5) Các điểm cần kiểm tra thêm.",
-        "qa_assist" => "Nhiệm vụ: Hỗ trợ trả lời Q&A trên Redmine. Trình bày Markdown tiếng Việt gồm: 1) Tóm tắt câu hỏi cốt lõi & lịch sử trao đổi, 2) Kết quả kiểm tra đối chiếu source code/nghiệp vụ (nếu có), 3) **Mẫu câu trả lời Q&A chuyên nghiệp** (đặt trong blockquote hoặc section riêng để user copy gửi lên Redmine), 4) Câu hỏi cần xác nhận thêm (nếu thiếu thông tin).",
-        "find_similar" => "Nhiệm vụ: Tìm & đối chiếu các Issue tương tự trên Redmine. Hãy chủ động trích xuất từ khóa kỹ thuật/mã lỗi, gọi `search_redmine_issues` (và `fetch_redmine_issue` cho các ticket liên quan nhất), sau đó tổng hợp bảng đối chiếu: Mã Issue, Trạng thái, Điểm giống nhau, Cách đã xử lý trước đó.",
-        "batch_triage" => "Nhiệm vụ: Phân tích hàng loạt (Batch Triage) danh sách issues. Hãy tổng hợp Markdown tiếng Việt gồm: 1) Nhóm các lỗi trùng lặp hoặc cùng nguyên nhân/module, 2) Danh sách các Q&A/Support có khả năng chưa được trả lời hoặc cần phản hồi gấp, 3) Đề xuất thứ tự ưu tiên xử lý.",
-        "summarize" => "Nhiệm vụ: Tóm tắt toàn bộ luồng thảo luận của Issue (bối cảnh ban đầu, các quyết định đã chốt trong Journals, trạng thái hiện tại, và việc tiếp theo cần làm).",
-        _ => "Nhiệm vụ: Trả lời chính xác câu hỏi của kỹ sư dựa trên thông tin Issue, lịch sử Journals, Attachments và Source Code workspace (nếu có). Luôn trích dẫn tên file, số dòng hoặc #IssueID khi đề cập.",
+        "analyze_bug" => r#"Nhiệm vụ: Phân tích lỗi (Bug Analysis).
+BẮT BUỘC trình bày kết quả theo ĐÚNG cấu trúc Markdown sau (giữ nguyên các tiêu đề `##` và bảng):
+
+## 1. Tóm tắt lỗi & Triệu chứng
+- Mô tả ngắn gọn lỗi, ngữ cảnh xảy ra và mức độ ảnh hưởng.
+
+## 2. Bằng chứng từ Log / Attachments & Source Code
+| Nguồn | Vị trí / Chi tiết | Nội dung liên quan |
+|---|---|---|
+| ... | ... | ... |
+
+## 3. Nguyên nhân gốc rễ (Root Cause)
+- Giải thích rõ nguyên nhân kỹ thuật trực tiếp dẫn tới lỗi.
+
+## 4. Đề xuất cách khắc phục
+- Các bước sửa cụ thể (kèm đoạn code minh họa nếu cần).
+
+## 5. Các điểm cần xác minh & Regression Test
+- Danh sách các trường hợp cần kiểm thử lại sau khi sửa."#,
+        "qa_assist" => r#"Nhiệm vụ: Hỗ trợ trả lời Q&A trên Redmine.
+BẮT BUỘC trình bày kết quả theo ĐÚNG cấu trúc Markdown sau (giữ nguyên các tiêu đề `##`):
+
+## 1. Tóm tắt câu hỏi & Bối cảnh
+- Nêu rõ vấn đề người hỏi đang cần xác nhận và các thông tin đã trao đổi trong Journals.
+
+## 2. Kết quả đối chiếu kỹ thuật / Source Code
+- Phân tích dựa trên source code hoặc logic nghiệp vụ thực tế (nếu không có workspace thì nêu rõ phạm vi dựa trên mô tả ticket).
+
+## 3. Mẫu câu trả lời Q&A (Sẵn sàng gửi Redmine)
+> (Viết câu trả lời rõ ràng, lịch sự, chuyên nghiệp, sẵn sàng copy dán trực tiếp lên Redmine)
+
+## 4. Câu hỏi cần xác nhận thêm
+- Liệt kê các điểm còn thiếu thông tin cần hỏi lại khách hàng / người tạo ticket (nếu có)."#,
+        "find_similar" => r#"Nhiệm vụ: Tìm & đối chiếu các Issue tương tự trên Redmine. Hãy chủ động gọi `search_redmine_issues` (và `fetch_redmine_issue` cho các ticket liên quan nhất).
+BẮT BUỘC trình bày kết quả theo ĐÚNG cấu trúc Markdown sau (giữ nguyên các tiêu đề `##` và bảng):
+
+## 1. Từ khóa & Phạm vi tìm kiếm
+- Liệt kê các từ khóa / mã lỗi đã tra cứu.
+
+## 2. Bảng đối chiếu các Issue tương tự
+| Issue | Tracker & Status | Điểm tương đồng | Cách đã xử lý trước đó |
+|---|---|---|---|
+| #... | ... | ... | ... |
+
+## 3. Kết luận & Gợi ý áp dụng
+- Nhận định xem lỗi hiện tại có trùng lặp hoặc kế thừa hướng xử lý từ ticket cũ nào không."#,
+        "batch_triage" => r#"Nhiệm vụ: Phân tích hàng loạt (Batch Triage) toàn bộ danh sách issues được cung cấp.
+BẮT BUỘC trình bày kết quả theo ĐÚNG cấu trúc Markdown sau (giữ nguyên các tiêu đề `##` và các cột bảng, không tự ý đổi cấu trúc):
+
+## 1. Tổng quan
+| Chỉ số | Giá trị |
+|---|---|
+| Tổng số Issue | ... |
+| Phân bố Status | ... |
+| Phân bố Tracker | ... |
+| Mức độ ưu tiên cao / tồn đọng | ... |
+
+## 2. Nhóm lỗi trùng lặp / cùng module
+(Chia từng nhóm `### Nhóm A: <Tên module / pattern>` và dùng bảng chuẩn bên dưới)
+| Issue | Module | Mô tả ngắn | Trạng thái |
+|---|---|---|---|
+| #... | ... | ... | ... |
+
+> **Nhận xét:** Nêu nguyên nhân chung hoặc rủi ro sửa chéo giữa các ticket trong nhóm.
+
+## 3. Danh sách Issue / Q&A cần xử lý gấp
+| # | Issue | Loại | Trạng thái | Người phụ trách | Hành động cần làm |
+|---|---|---|---|---|---|
+| 1 | #... | Bug / Q&A | ... | ... | ... |
+
+## 4. Đề xuất thứ tự ưu tiên
+- **Priority 1 (Xử lý ngay):** ...
+- **Priority 2 (Theo dõi / Phản hồi):** ...
+- **Priority 3 (Regression Test):** ..."#,
+        "summarize" => r#"Nhiệm vụ: Tóm tắt toàn bộ luồng thảo luận của Issue.
+BẮT BUỘC trình bày kết quả theo ĐÚNG cấu trúc Markdown sau (giữ nguyên các tiêu đề `##`):
+
+## 1. Thông tin cốt lõi
+- **Mục tiêu / Vấn đề:** ...
+- **Trạng thái & Người phụ trách hiện tại:** ...
+
+## 2. Diễn biến chính (Timeline)
+| Thời gian | Người cập nhật | Nội dung / Quyết định chính |
+|---|---|---|
+| ... | ... | ... |
+
+## 3. Các điểm đã chốt & Việc cần làm tiếp theo
+- Liệt kê các kết luận cuối cùng và bước tiếp theo."#,
+        _ => "Nhiệm vụ: Trả lời chính xác câu hỏi của kỹ sư dựa trên thông tin Issue, lịch sử Journals, Attachments và Source Code workspace (nếu có). Trình bày bằng Markdown rõ ràng, có bảng hoặc gạch đầu dòng mạch lạc, luôn trích dẫn tên file, số dòng hoặc #IssueID khi đề cập.",
     };
 
     format!(
@@ -542,12 +684,14 @@ Luôn trả lời bằng TIẾNG VIỆT, giữ nguyên các thuật ngữ kỹ t
 
 {}
 
-QUY TẮC GIAO THỨC (BẮT BUỘC):
-- Nếu cần gọi tool để thu thập thêm thông tin (ví dụ đọc file đính kèm log, tìm trong codebase, đọc file code, hoặc tra cứu issue liên quan), hãy trả về DUY NHẤT một JSON object:
-  {{"thought": "lý do ngắn gọn bằng tiếng Việt", "tool": "tên_tool", "args": {{...}}}}
-- Khi đã đủ thông tin để kết luận, hãy trả về DUY NHẤT một JSON object:
-  {{"thought": "đã đủ thông tin", "final_answer": "toàn bộ nội dung phân tích dạng Markdown tiếng Việt"}}
-- Không bịa đặt tên file, số dòng code hay nội dung không có trong dữ liệu thực tế."#,
+QUY TẮC GIAO THỨC (BẮT BUỘC TUÂN THỦ):
+1. Chỉ trả về JSON KHI CẦN GỌI TOOL để thu thập thêm thông tin (ví dụ đọc file đính kèm log, tìm trong codebase, đọc file code, hoặc tra cứu issue liên quan). Khi gọi tool, trả về DUY NHẤT một JSON object:
+   {{"thought": "lý do ngắn gọn bằng tiếng Việt", "tool": "tên_tool", "args": {{...}}}}
+2. Khi đã đủ thông tin để kết luận (hoặc không cần gọi tool):
+   - TRẢ LỜI TRỰC TIẾP BẰNG MARKDOWN TIẾNG VIỆT.
+   - TUYỆT ĐỐI KHÔNG bọc câu trả lời cuối cùng trong JSON (`{{"thought": ..., "final_answer": ...}}`).
+   - Tuân thủ chính xác các tiêu đề `##` và cấu trúc bảng đã quy định ở trên để kết quả luôn đồng nhất.
+3. Không bịa đặt tên file, số dòng code hay nội dung không có trong dữ liệu thực tế."#,
         mode_instruction, tools_desc
     )
 }
@@ -723,7 +867,12 @@ async fn execute_agent_loop(
             },
         );
 
-        let reply = match run_single_completion(&req.ai_config, &messages, req.ai_config.temperature).await {
+        let effective_temp = if req.mode == "chat" {
+            req.ai_config.temperature
+        } else {
+            req.ai_config.temperature.min(0.15)
+        };
+        let reply = match run_single_completion(&req.ai_config, &messages, effective_temp).await {
             Ok(r) => r,
             Err(e) => {
                 emit_err(e);
@@ -1150,6 +1299,20 @@ mod tests {
                 assert!(answer.contains("Phân tích trực tiếp"));
             }
             _ => panic!("Expected FinalAnswer fallback"),
+        }
+    }
+
+    #[test]
+    fn test_parse_agent_action_malformed_final_answer_json() {
+        let broken_json = r###"{"thought": "Đã đủ thông tin", "final_answer": "## 1. Tổng quan\n| Chỉ số | Giá trị |\n|---|---|\n| #183691 | Sửa hành vi "いいえ" và DATKB="1" |"}"###;
+        match parse_agent_action(broken_json) {
+            AgentAction::FinalAnswer { answer, .. } => {
+                assert!(answer.starts_with("## 1. Tổng quan\n"));
+                assert!(answer.contains("Sửa hành vi \"いいえ\" và DATKB=\"1\""));
+                assert!(!answer.contains("\"final_answer\""));
+                assert!(!answer.contains("\\n"));
+            }
+            _ => panic!("Expected FinalAnswer from malformed JSON"),
         }
     }
 }
