@@ -421,9 +421,42 @@ fn format_issue_context(detail: &RedmineIssueDetail, max_chars: usize) -> String
 }
 
 fn format_batch_context(issues: &[RedmineIssueSummary], max_chars: usize) -> String {
+    use std::collections::HashMap;
+    let budget = max_chars.max(24_000);
     let mut lines = Vec::new();
-    lines.push(format!("=== DANH SÁCH {} ISSUES CẦN PHÂN TÍCH HÀNG LOẠT ===", issues.len()));
-    for it in issues.iter().take(50) {
+    lines.push(format!(
+        "=== PHÂN TÍCH HÀNG LOẠT TOÀN BỘ {} ISSUES ===",
+        issues.len()
+    ));
+
+    let mut by_tracker: HashMap<&str, usize> = HashMap::new();
+    let mut by_status: HashMap<&str, usize> = HashMap::new();
+    let mut by_priority: HashMap<&str, usize> = HashMap::new();
+    for it in issues {
+        let trk = it.tracker.as_ref().map(|x| x.name.as_str()).unwrap_or("-");
+        let st = it.status.as_ref().map(|x| x.name.as_str()).unwrap_or("-");
+        let pr = it.priority.as_ref().map(|x| x.name.as_str()).unwrap_or("-");
+        *by_tracker.entry(trk).or_insert(0) += 1;
+        *by_status.entry(st).or_insert(0) += 1;
+        *by_priority.entry(pr).or_insert(0) += 1;
+    }
+    let fmt_counts = |m: HashMap<&str, usize>| -> String {
+        let mut pairs: Vec<_> = m.into_iter().collect();
+        pairs.sort_by(|a, b| b.1.cmp(&a.1));
+        pairs
+            .into_iter()
+            .map(|(k, v)| format!("{}: {}", k, v))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    lines.push(format!("Thống kê Tracker: {}", fmt_counts(by_tracker)));
+    lines.push(format!("Thống kê Status: {}", fmt_counts(by_status)));
+    lines.push(format!("Thống kê Priority: {}", fmt_counts(by_priority)));
+    lines.push("--- Danh sách Issues ---".to_string());
+
+    let compact = issues.len() > 60;
+    for it in issues {
         let trk = it.tracker.as_ref().map(|x| x.name.as_str()).unwrap_or("-");
         let st = it.status.as_ref().map(|x| x.name.as_str()).unwrap_or("-");
         let pr = it.priority.as_ref().map(|x| x.name.as_str()).unwrap_or("-");
@@ -436,30 +469,44 @@ fn format_batch_context(issues: &[RedmineIssueSummary], max_chars: usize) -> Str
             .custom_fields
             .iter()
             .filter(|c| !c.value.trim().is_empty())
-            .take(4)
+            .take(if compact { 2 } else { 4 })
             .map(|c| format!("{}={}", c.name, c.value))
             .collect();
-        let desc_snippet: String = it
-            .description
-            .replace(['\r', '\n'], " ")
-            .chars()
-            .take(140)
-            .collect();
-        lines.push(format!(
-            "- #{} [{} | {} | {} | Assignee: {} | Updated: {}] {} | CF: [{}] | Desc: {}",
-            it.id,
-            trk,
-            st,
-            pr,
-            asg,
-            it.updated_on,
-            it.subject,
-            cfs.join(", "),
-            desc_snippet
-        ));
+
+        if compact {
+            lines.push(format!(
+                "- #{} [{}|{}|{}|{}] {} | CF: [{}]",
+                it.id,
+                trk,
+                st,
+                pr,
+                asg,
+                it.subject,
+                cfs.join(", ")
+            ));
+        } else {
+            let desc_snippet: String = it
+                .description
+                .replace(['\r', '\n'], " ")
+                .chars()
+                .take(120)
+                .collect();
+            lines.push(format!(
+                "- #{} [{} | {} | {} | Assignee: {} | Updated: {}] {} | CF: [{}] | Desc: {}",
+                it.id,
+                trk,
+                st,
+                pr,
+                asg,
+                it.updated_on,
+                it.subject,
+                cfs.join(", "),
+                desc_snippet
+            ));
+        }
     }
     let joined = lines.join("\n");
-    joined.chars().take(max_chars).collect()
+    joined.chars().take(budget).collect()
 }
 
 fn build_system_prompt(mode: &str, has_workspace: bool) -> String {

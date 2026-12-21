@@ -994,6 +994,13 @@ export interface RedmineIssueListResponse {
   limit: number;
 }
 
+export interface RedmineBatchFetchResult {
+  issues: RedmineIssueSummary[];
+  total_count: number;
+  requests_made: number;
+  truncated: boolean;
+}
+
 export interface RedmineAttachmentContent {
   filename: string;
   content_type: string;

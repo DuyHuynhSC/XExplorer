@@ -13,6 +13,7 @@ import {
   Layers,
   Link2,
   Loader2,
+  Menu,
   MessageSquare,
   Paperclip,
   RefreshCw,
@@ -79,6 +80,11 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
   const [workspacePath, setWorkspacePath] = useState<string>('');
   const [useWorkspace, setUseWorkspace] = useState<boolean>(true);
   const [batchTriggerCount, setBatchTriggerCount] = useState(0);
+  const [batchAllIssues, setBatchAllIssues] = useState<RedmineIssueSummary[] | null>(null);
+  const [fetchingBatchAll, setFetchingBatchAll] = useState(false);
+
+  const [listCollapsed, setListCollapsed] = useState(false);
+  const [detailCollapsed, setDetailCollapsed] = useState(false);
 
   // Attachment preview modal state
   const [previewAttachment, setPreviewAttachment] = useState<RedmineAttachment | null>(null);
@@ -307,6 +313,44 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
     }
   };
 
+  const handleRunBatchAll = async () => {
+    if (!activeProfile || !isTauri() || fetchingBatchAll) return;
+    if (totalCount <= issues.length) {
+      setBatchAllIssues(issues);
+      setBatchTriggerCount((c) => c + 1);
+      return;
+    }
+
+    setFetchingBatchAll(true);
+    try {
+      const res = await tauriApi.redmineListAllIssues(
+        activeProfile,
+        {
+          project_id: selectedProjectId || null,
+          query_id: selectedQueryId,
+          search_text: searchText.trim() || null,
+          filters,
+          sort: 'updated_on:desc',
+          offset: 0,
+          limit: 100,
+        },
+        20,
+      );
+      setBatchAllIssues(res.issues);
+      pushToast(
+        res.truncated ? 'info' : 'success',
+        res.truncated
+          ? `Đã gom ${res.issues.length}/${res.total_count} issues (${res.requests_made} requests — đạt giới hạn an toàn 20 requests).`
+          : `Đã gom toàn bộ ${res.issues.length} issues (${res.requests_made} requests).`,
+      );
+      setBatchTriggerCount((c) => c + 1);
+    } catch (err) {
+      pushToast('error', String(err));
+    } finally {
+      setFetchingBatchAll(false);
+    }
+  };
+
   const activeIssueSummary =
     issueDetail?.summary ??
     issues.find((i) => i.id === selectedIssueId) ??
@@ -428,12 +472,17 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
 
           <button
             type="button"
-            onClick={() => setBatchTriggerCount((c) => c + 1)}
-            disabled={issues.length === 0}
+            onClick={handleRunBatchAll}
+            disabled={(issues.length === 0 && totalCount === 0) || fetchingBatchAll}
+            title="Tải toàn bộ issues theo bộ lọc hiện tại (tối đa 20 requests) và phân tích bằng AI"
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-pink-600/90 text-white hover:bg-pink-600 cursor-pointer disabled:opacity-40"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            Phân tích hàng loạt ({issues.length})
+            {fetchingBatchAll ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            Phân tích tất cả ({totalCount || issues.length})
           </button>
         </div>
       </header>
@@ -494,384 +543,456 @@ export const RedmineAiHub: React.FC<{ embedded?: boolean }> = () => {
             }}
           />
 
-          {/* 3-Column Workspace */}
+          {/* 3-Column Workspace: Left (Collapsible Issues) | Center (Max-Width AI) | Right (Collapsible Detail) */}
           <div className="flex-1 min-h-0 flex overflow-hidden">
-            {/* Left Column: Issue List */}
-            <section className="w-[340px] shrink-0 border-r border-[var(--border-subtle)] flex flex-col bg-[var(--bg-elevated)]/40 overflow-hidden">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  fetchIssues(
-                    activeProfile,
-                    selectedProjectId,
-                    filters,
-                    searchText,
-                    selectedQueryId,
-                    0,
-                  );
-                }}
-                className="p-2 border-b border-[var(--border-subtle)] flex items-center gap-1.5"
-              >
-                <div className="relative flex-1">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
-                  <input
-                    type="text"
-                    value={searchText}
-                    onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="Tìm tiêu đề hoặc #ID..."
-                    className="w-full pl-8 pr-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                  />
-                </div>
+            {/* Left Column: Issue List (Hamburger Collapsible) */}
+            {listCollapsed ? (
+              <aside className="w-11 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 flex flex-col items-center py-2 gap-3 select-none">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => setListCollapsed(false)}
+                  title="Mở rộng danh sách Issues"
+                  className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <Menu className="w-4 h-4" />
+                </button>
+                <span
+                  className="text-[10px] font-medium text-[var(--text-muted)] tracking-wider"
+                  style={{ writingMode: 'vertical-rl' }}
+                >
+                  Issues ({totalCount || issues.length})
+                </span>
+              </aside>
+            ) : (
+              <section className="w-[320px] shrink-0 border-r border-[var(--border-subtle)] flex flex-col bg-[var(--bg-elevated)]/40 overflow-hidden">
+                <div className="px-2.5 py-1.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0 bg-[var(--bg-elevated)]">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setListCollapsed(true)}
+                      title="Thu gọn danh sách Issues"
+                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Menu className="w-4 h-4" />
+                    </button>
+                    <span className="text-xs font-semibold truncate">
+                      Danh sách Issues ({totalCount || issues.length})
+                    </span>
+                  </div>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
                     fetchIssues(
                       activeProfile,
                       selectedProjectId,
                       filters,
                       searchText,
                       selectedQueryId,
-                      offset,
-                    )
-                  }
-                  title="Làm mới"
-                  className="p-1.5 rounded-md border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                      0,
+                    );
+                  }}
+                  className="p-2 border-b border-[var(--border-subtle)] flex items-center gap-1.5"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
-                </button>
-              </form>
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+                    <input
+                      type="text"
+                      value={searchText}
+                      onChange={(e) => setSearchText(e.target.value)}
+                      placeholder="Tìm tiêu đề hoặc #ID..."
+                      className="w-full pl-8 pr-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      fetchIssues(
+                        activeProfile,
+                        selectedProjectId,
+                        filters,
+                        searchText,
+                        selectedQueryId,
+                        offset,
+                      )
+                    }
+                    title="Làm mới"
+                    className="p-1.5 rounded-md border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+                  </button>
+                </form>
 
-              <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[var(--border-subtle)]/60">
-                {loadingList && issues.length === 0 ? (
-                  <div className="flex items-center justify-center py-10 text-xs text-[var(--text-secondary)] gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Đang tải issues...
-                  </div>
-                ) : issues.length === 0 ? (
-                  <div className="py-10 px-4 text-center text-xs text-[var(--text-muted)]">
-                    Không có issue nào khớp bộ lọc hiện tại.
-                  </div>
-                ) : (
-                  issues.map((it) => {
-                    const kind = classifyIssueKind(it);
-                    const active = selectedIssueId === it.id;
-                    return (
-                      <button
-                        key={it.id}
-                        type="button"
-                        onClick={() => handleSelectIssue(it.id)}
-                        className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[var(--bg-active)]'
-                            : 'hover:bg-[var(--bg-hover)]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1.5 mb-1">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-[11px] font-mono font-semibold text-[var(--accent)]">
-                              #{it.id}
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.2 rounded text-[10px] font-medium ${
-                                kind === 'bug'
-                                  ? 'bg-rose-500/15 text-rose-300'
-                                  : kind === 'qa'
-                                  ? 'bg-sky-500/15 text-sky-300'
-                                  : 'bg-slate-500/20 text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              {it.tracker?.name ?? 'Issue'}
-                            </span>
-                            <span className="px-1.5 py-0.2 rounded text-[10px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)] truncate">
-                              {it.status?.name ?? '-'}
+                <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[var(--border-subtle)]/60">
+                  {loadingList && issues.length === 0 ? (
+                    <div className="flex items-center justify-center py-10 text-xs text-[var(--text-secondary)] gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Đang tải issues...
+                    </div>
+                  ) : issues.length === 0 ? (
+                    <div className="py-10 px-4 text-center text-xs text-[var(--text-muted)]">
+                      Không có issue nào khớp bộ lọc hiện tại.
+                    </div>
+                  ) : (
+                    issues.map((it) => {
+                      const kind = classifyIssueKind(it);
+                      const active = selectedIssueId === it.id;
+                      return (
+                        <button
+                          key={it.id}
+                          type="button"
+                          onClick={() => handleSelectIssue(it.id)}
+                          className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--bg-active)]'
+                              : 'hover:bg-[var(--bg-hover)]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5 mb-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-[11px] font-mono font-semibold text-[var(--accent)]">
+                                #{it.id}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[10px] font-medium ${
+                                  kind === 'bug'
+                                    ? 'bg-rose-500/15 text-rose-300'
+                                    : kind === 'qa'
+                                    ? 'bg-sky-500/15 text-sky-300'
+                                    : 'bg-slate-500/20 text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {it.tracker?.name ?? 'Issue'}
+                              </span>
+                              <span className="px-1.5 py-0.2 rounded text-[10px] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)] truncate">
+                                {it.status?.name ?? '-'}
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                              {it.priority?.name ?? ''}
                             </span>
                           </div>
-                          <span className="text-[10px] text-[var(--text-muted)] shrink-0">
-                            {it.priority?.name ?? ''}
-                          </span>
-                        </div>
-                        <div className="text-xs font-medium text-[var(--text-primary)] line-clamp-2 mb-1">
-                          {it.subject}
-                        </div>
-                        <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                          <span className="truncate">
-                            {it.assigned_to?.name ?? 'Unassigned'}
-                          </span>
-                          <span>{formatRedmineDate(it.updated_on)}</span>
-                        </div>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-
-              {/* Pagination */}
-              <div className="shrink-0 px-3 py-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                <span>
-                  {totalCount > 0
-                    ? `${offset + 1}-${Math.min(offset + issues.length, totalCount)} / ${totalCount}`
-                    : '0 kết quả'}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={offset === 0 || loadingList}
-                    onClick={() =>
-                      fetchIssues(
-                        activeProfile,
-                        selectedProjectId,
-                        filters,
-                        searchText,
-                        selectedQueryId,
-                        Math.max(0, offset - limit),
-                      )
-                    }
-                    className="p-1 rounded hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={offset + limit >= totalCount || loadingList}
-                    onClick={() =>
-                      fetchIssues(
-                        activeProfile,
-                        selectedProjectId,
-                        filters,
-                        searchText,
-                        selectedQueryId,
-                        offset + limit,
-                      )
-                    }
-                    className="p-1 rounded hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            {/* Center Column: Issue Detail Inspector */}
-            <section className="flex-1 min-w-0 overflow-y-auto p-4 space-y-4">
-              {loadingDetail ? (
-                <div className="flex items-center justify-center py-16 text-xs text-[var(--text-secondary)] gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Đang tải chi tiết Issue...
-                </div>
-              ) : !issueDetail ? (
-                <div className="h-full flex flex-col items-center justify-center text-center text-[var(--text-muted)]">
-                  <Layers className="w-10 h-10 mb-2 opacity-30" />
-                  <p className="text-xs">Chọn một Issue bên trái để xem chi tiết, attachments và lịch sử trao đổi.</p>
-                </div>
-              ) : (
-                <>
-                  {/* Issue Title & Actions */}
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className="text-base font-semibold text-[var(--text-primary)] leading-snug">
-                        <span className="font-mono text-[var(--accent)] mr-2">
-                          #{issueDetail.summary.id}
-                        </span>
-                        {issueDetail.summary.subject}
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          tauriApi
-                            .openPath(
-                              buildIssueWebUrl(
-                                activeProfile.base_url,
-                                issueDetail.summary.id,
-                              ),
-                            )
-                            .catch(() => {})
-                        }
-                        title="Mở Issue trên trình duyệt"
-                        className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        Mở Web
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs">
-                      <div>
-                        <span className="text-[10px] text-[var(--text-muted)] block">Tracker</span>
-                        <span className="font-medium">{issueDetail.summary.tracker?.name ?? '-'}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-[var(--text-muted)] block">Status</span>
-                        <span className="font-medium">{issueDetail.summary.status?.name ?? '-'}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-[var(--text-muted)] block">Priority</span>
-                        <span className="font-medium">{issueDetail.summary.priority?.name ?? '-'}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-[var(--text-muted)] block">Assignee</span>
-                        <span className="font-medium">{issueDetail.summary.assigned_to?.name ?? 'Unassigned'}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-[var(--text-muted)] block">Author</span>
-                        <span>{issueDetail.summary.author?.name ?? '-'}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-[var(--text-muted)] block">Version</span>
-                        <span>{issueDetail.summary.fixed_version?.name ?? '-'}</span>
-                      </div>
-                      <div className="col-span-2">
-                        <span className="text-[10px] text-[var(--text-muted)] block">Cập nhật</span>
-                        <span>{formatRedmineDate(issueDetail.summary.updated_on)}</span>
-                      </div>
-                    </div>
-
-                    {/* Custom Fields */}
-                    {issueDetail.summary.custom_fields.some((c) => c.value.trim()) && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {issueDetail.summary.custom_fields
-                          .filter((c) => c.value.trim())
-                          .map((cf) => (
-                            <span
-                              key={cf.id}
-                              className="px-2 py-1 rounded-md text-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
-                            >
-                              <span className="text-[var(--text-muted)] mr-1">{cf.name}:</span>
-                              <span className="font-medium text-[var(--text-primary)]">{cf.value}</span>
+                          <div className="text-xs font-medium text-[var(--text-primary)] line-clamp-2 mb-1">
+                            {it.subject}
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+                            <span className="truncate">
+                              {it.assigned_to?.name ?? 'Unassigned'}
                             </span>
-                          ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Description */}
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
-                      Mô tả (Description)
-                    </div>
-                    <pre className="whitespace-pre-wrap break-words text-xs font-sans leading-relaxed text-[var(--text-primary)]">
-                      {issueDetail.summary.description || '(Không có mô tả)'}
-                    </pre>
-                  </div>
-
-                  {/* Relations */}
-                  {issueDetail.relations.length > 0 && (
-                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
-                        <Link2 className="w-3.5 h-3.5" />
-                        Related Issues
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {issueDetail.relations.map((r) => {
-                          const targetId =
-                            r.issue_id === issueDetail.summary.id ? r.issue_to_id : r.issue_id;
-                          return (
-                            <button
-                              key={r.id}
-                              type="button"
-                              onClick={() => handleSelectIssue(targetId)}
-                              className="px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] hover:border-[var(--accent)] cursor-pointer"
-                            >
-                              <span className="text-[var(--text-muted)] mr-1">{r.relation_type}</span>
-                              <span className="font-mono text-[var(--accent)]">#{targetId}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                            <span>{formatRedmineDate(it.updated_on)}</span>
+                          </div>
+                        </button>
+                      );
+                    })
                   )}
+                </div>
 
-                  {/* Attachments */}
-                  {issueDetail.attachments.length > 0 && (
-                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
-                        <Paperclip className="w-3.5 h-3.5" />
-                        File đính kèm ({issueDetail.attachments.length})
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
-                        {issueDetail.attachments.map((att) => {
-                          const isImg = att.content_type.toLowerCase().startsWith('image/');
-                          return (
-                            <button
-                              key={att.id}
-                              type="button"
-                              onClick={() => handleOpenAttachment(att)}
-                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[var(--bg-app)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-left cursor-pointer"
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                {isImg ? (
-                                  <ImageIcon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                                ) : (
-                                  <FileText className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                )}
-                                <span className="text-xs truncate">{att.filename}</span>
-                              </div>
-                              <span className="text-[10px] text-[var(--text-muted)] shrink-0">
-                                {formatFileBytes(att.filesize)}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Journals / Comments */}
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      Lịch sử trao đổi ({issueDetail.journals.length})
-                    </div>
-                    {issueDetail.journals.map((j) => (
-                      <div
-                        key={j.id}
-                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 p-2.5 text-xs space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                            <User className="w-3 h-3 text-[var(--accent)]" />
-                            {j.user}
-                            {j.private_notes && (
-                              <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 text-amber-300">
-                                Private
-                              </span>
-                            )}
-                          </span>
-                          <span className="text-[var(--text-muted)]">
-                            {formatRedmineDate(j.created_on)}
-                          </span>
-                        </div>
-                        {j.details.length > 0 && (
-                          <ul className="text-[11px] text-[var(--text-secondary)] list-disc list-inside">
-                            {j.details.map((d, di) => (
-                              <li key={di}>
-                                <span className="font-medium">{d.name}</span>:{' '}
-                                {d.old_value ?? '(trống)'} → {d.new_value ?? '(trống)'}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                        {j.notes.trim() && (
-                          <pre className="whitespace-pre-wrap break-words font-sans text-xs text-[var(--text-primary)]">
-                            {j.notes}
-                          </pre>
-                        )}
-                      </div>
-                    ))}
+                {/* Pagination */}
+                <div className="shrink-0 px-3 py-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                  <span>
+                    {totalCount > 0
+                      ? `${offset + 1}-${Math.min(offset + issues.length, totalCount)} / ${totalCount}`
+                      : '0 kết quả'}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={offset === 0 || loadingList}
+                      onClick={() =>
+                        fetchIssues(
+                          activeProfile,
+                          selectedProjectId,
+                          filters,
+                          searchText,
+                          selectedQueryId,
+                          Math.max(0, offset - limit),
+                        )
+                      }
+                      className="p-1 rounded hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={offset + limit >= totalCount || loadingList}
+                      onClick={() =>
+                        fetchIssues(
+                          activeProfile,
+                          selectedProjectId,
+                          filters,
+                          searchText,
+                          selectedQueryId,
+                          offset + limit,
+                        )
+                      }
+                      className="p-1 rounded hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                </>
-              )}
-            </section>
+                </div>
+              </section>
+            )}
 
-            {/* Right Column: AI Agent Panel */}
-            <aside className="w-[420px] shrink-0 overflow-hidden">
+            {/* Center Column: AI Agent Panel (Max Width) */}
+            <main className="flex-1 min-w-0 overflow-hidden">
               <RedmineAgentPanel
                 profile={activeProfile}
                 selectedIssue={activeIssueSummary}
-                batchIssues={issues}
+                batchIssues={batchAllIssues ?? issues}
                 workspaceRoot={useWorkspace && workspacePath.trim() ? workspacePath.trim() : null}
                 batchTriggerCount={batchTriggerCount}
+                fetchingBatchAll={fetchingBatchAll}
               />
-            </aside>
+            </main>
+
+            {/* Right Column: Issue Detail Inspector (Hamburger Collapsible) */}
+            {detailCollapsed ? (
+              <aside className="w-11 shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 flex flex-col items-center py-2 gap-3 select-none">
+                <button
+                  type="button"
+                  onClick={() => setDetailCollapsed(false)}
+                  title="Mở rộng Chi tiết Issue"
+                  className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <Menu className="w-4 h-4" />
+                </button>
+                <span
+                  className="text-[10px] font-medium text-[var(--text-muted)] tracking-wider"
+                  style={{ writingMode: 'vertical-rl' }}
+                >
+                  {issueDetail ? `Chi tiết #${issueDetail.summary.id}` : 'Chi tiết Issue'}
+                </span>
+              </aside>
+            ) : (
+              <section className="w-[420px] xl:w-[460px] shrink-0 border-l border-[var(--border-subtle)] flex flex-col overflow-hidden bg-[var(--bg-app)]">
+                <div className="px-2.5 py-1.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0 bg-[var(--bg-elevated)]">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setDetailCollapsed(true)}
+                      title="Thu gọn Chi tiết Issue"
+                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Menu className="w-4 h-4" />
+                    </button>
+                    <span className="text-xs font-semibold truncate">
+                      {issueDetail ? `Chi tiết #${issueDetail.summary.id}` : 'Chi tiết Issue'}
+                    </span>
+                  </div>
+                  {issueDetail && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        tauriApi
+                          .openPath(
+                            buildIssueWebUrl(
+                              activeProfile.base_url,
+                              issueDetail.summary.id,
+                            ),
+                          )
+                          .catch(() => {})
+                      }
+                      title="Mở Issue trên trình duyệt"
+                      className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Mở Web
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+                  {loadingDetail ? (
+                    <div className="flex items-center justify-center py-16 text-xs text-[var(--text-secondary)] gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Đang tải chi tiết Issue...
+                    </div>
+                  ) : !issueDetail ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center text-[var(--text-muted)]">
+                      <Layers className="w-10 h-10 mb-2 opacity-30" />
+                      <p className="text-xs">Chọn một Issue bên trái để xem chi tiết, attachments và lịch sử trao đổi.</p>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Issue Title */}
+                      <div className="space-y-2">
+                        <h2 className="text-sm font-semibold text-[var(--text-primary)] leading-snug">
+                          <span className="font-mono text-[var(--accent)] mr-2">
+                            #{issueDetail.summary.id}
+                          </span>
+                          {issueDetail.summary.subject}
+                        </h2>
+
+                        <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs">
+                          <div>
+                            <span className="text-[10px] text-[var(--text-muted)] block">Tracker</span>
+                            <span className="font-medium">{issueDetail.summary.tracker?.name ?? '-'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-[var(--text-muted)] block">Status</span>
+                            <span className="font-medium">{issueDetail.summary.status?.name ?? '-'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-[var(--text-muted)] block">Priority</span>
+                            <span className="font-medium">{issueDetail.summary.priority?.name ?? '-'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-[var(--text-muted)] block">Assignee</span>
+                            <span className="font-medium">{issueDetail.summary.assigned_to?.name ?? 'Unassigned'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-[var(--text-muted)] block">Author</span>
+                            <span>{issueDetail.summary.author?.name ?? '-'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-[var(--text-muted)] block">Version</span>
+                            <span>{issueDetail.summary.fixed_version?.name ?? '-'}</span>
+                          </div>
+                          <div className="col-span-2">
+                            <span className="text-[10px] text-[var(--text-muted)] block">Cập nhật</span>
+                            <span>{formatRedmineDate(issueDetail.summary.updated_on)}</span>
+                          </div>
+                        </div>
+
+                        {/* Custom Fields */}
+                        {issueDetail.summary.custom_fields.some((c) => c.value.trim()) && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {issueDetail.summary.custom_fields
+                              .filter((c) => c.value.trim())
+                              .map((cf) => (
+                                <span
+                                  key={cf.id}
+                                  className="px-2 py-1 rounded-md text-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                                >
+                                  <span className="text-[var(--text-muted)] mr-1">{cf.name}:</span>
+                                  <span className="font-medium text-[var(--text-primary)]">{cf.value}</span>
+                                </span>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Description */}
+                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                          Mô tả (Description)
+                        </div>
+                        <pre className="whitespace-pre-wrap break-words text-xs font-sans leading-relaxed text-[var(--text-primary)]">
+                          {issueDetail.summary.description || '(Không có mô tả)'}
+                        </pre>
+                      </div>
+
+                      {/* Relations */}
+                      {issueDetail.relations.length > 0 && (
+                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                            <Link2 className="w-3.5 h-3.5" />
+                            Related Issues
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {issueDetail.relations.map((r) => {
+                              const targetId =
+                                r.issue_id === issueDetail.summary.id ? r.issue_to_id : r.issue_id;
+                              return (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  onClick={() => handleSelectIssue(targetId)}
+                                  className="px-2 py-1 rounded-md text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] hover:border-[var(--accent)] cursor-pointer"
+                                >
+                                  <span className="text-[var(--text-muted)] mr-1">{r.relation_type}</span>
+                                  <span className="font-mono text-[var(--accent)]">#{targetId}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Attachments */}
+                      {issueDetail.attachments.length > 0 && (
+                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                            <Paperclip className="w-3.5 h-3.5" />
+                            File đính kèm ({issueDetail.attachments.length})
+                          </div>
+                          <div className="grid grid-cols-1 gap-1.5">
+                            {issueDetail.attachments.map((att) => {
+                              const isImg = att.content_type.toLowerCase().startsWith('image/');
+                              return (
+                                <button
+                                  key={att.id}
+                                  type="button"
+                                  onClick={() => handleOpenAttachment(att)}
+                                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[var(--bg-app)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-left cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    {isImg ? (
+                                      <ImageIcon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                                    ) : (
+                                      <FileText className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                    )}
+                                    <span className="text-xs truncate">{att.filename}</span>
+                                  </div>
+                                  <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                                    {formatFileBytes(att.filesize)}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Journals / Comments */}
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          Lịch sử trao đổi ({issueDetail.journals.length})
+                        </div>
+                        {issueDetail.journals.map((j) => (
+                          <div
+                            key={j.id}
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 p-2.5 text-xs space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                                <User className="w-3 h-3 text-[var(--accent)]" />
+                                {j.user}
+                                {j.private_notes && (
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 text-amber-300">
+                                    Private
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[var(--text-muted)]">
+                                {formatRedmineDate(j.created_on)}
+                              </span>
+                            </div>
+                            {j.details.length > 0 && (
+                              <ul className="text-[11px] text-[var(--text-secondary)] list-disc list-inside">
+                                {j.details.map((d, di) => (
+                                  <li key={di}>
+                                    <span className="font-medium">{d.name}</span>:{' '}
+                                    {d.old_value ?? '(trống)'} → {d.new_value ?? '(trống)'}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            {j.notes.trim() && (
+                              <pre className="whitespace-pre-wrap break-words font-sans text-xs text-[var(--text-primary)]">
+                                {j.notes}
+                              </pre>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </section>
+            )}
           </div>
         </>
       )}

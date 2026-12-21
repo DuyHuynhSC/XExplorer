@@ -49,6 +49,7 @@ interface RedmineAgentPanelProps {
   batchIssues: RedmineIssueSummary[];
   workspaceRoot: string | null;
   batchTriggerCount: number;
+  fetchingBatchAll?: boolean;
 }
 
 function emptySession(): IssueAgentSession {
@@ -67,6 +68,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
   batchIssues,
   workspaceRoot,
   batchTriggerCount,
+  fetchingBatchAll = false,
 }) => {
   const aiConfig = useExplorerStore((s) => s.aiConfig);
   const openAiSettings = useExplorerStore((s) => s.openAiSettings);
@@ -291,7 +293,7 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
   };
 
   return (
-    <div className="h-full flex flex-col bg-[var(--bg-elevated)] border-l border-[var(--border-subtle)] overflow-hidden">
+    <div className="h-full flex flex-col bg-[var(--bg-elevated)] overflow-hidden">
       {/* Header */}
       <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -500,10 +502,14 @@ export const RedmineAgentPanel: React.FC<RedmineAgentPanelProps> = ({
           </div>
         )}
 
-        {currentSession.running && !currentSession.streamingText && (
+        {(currentSession.running || fetchingBatchAll) && !currentSession.streamingText && (
           <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)] py-2">
             <Loader2 className="w-4 h-4 animate-spin text-pink-400" />
-            <span>AI Agent đang phân tích...</span>
+            <span>
+              {fetchingBatchAll
+                ? 'Đang tải toàn bộ issues từ Redmine (tối đa 20 requests)...'
+                : 'AI Agent đang phân tích...'}
+            </span>
           </div>
         )}
       </div>

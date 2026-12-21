@@ -925,6 +925,14 @@ pub struct RedmineIssueListResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedmineBatchFetchResult {
+    pub issues: Vec<RedmineIssueSummary>,
+    pub total_count: usize,
+    pub requests_made: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RedmineAttachmentContent {
     pub filename: String,
     pub content_type: String,

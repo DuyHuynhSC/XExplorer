@@ -11,11 +11,11 @@ use tauri::{AppHandle, Manager};
 
 use crate::ftp_cleaner::{dpapi_protect, dpapi_unprotect};
 use crate::models::{
-    RedmineAttachment, RedmineAttachmentContent, RedmineCustomFieldDef, RedmineCustomFieldValue,
-    RedmineFilterPreset, RedmineIssueDetail, RedmineIssueListResponse, RedmineIssueQuery,
-    RedmineIssueSummary, RedmineJournal, RedmineJournalDetail, RedmineMetadata, RedmineNamedRef,
-    RedmineProfile, RedmineProject, RedmineProjectContext, RedmineRelation, RedmineSavedQuery,
-    RedmineStatus,
+    RedmineAttachment, RedmineAttachmentContent, RedmineBatchFetchResult, RedmineCustomFieldDef,
+    RedmineCustomFieldValue, RedmineFilterPreset, RedmineIssueDetail, RedmineIssueListResponse,
+    RedmineIssueQuery, RedmineIssueSummary, RedmineJournal, RedmineJournalDetail, RedmineMetadata,
+    RedmineNamedRef, RedmineProfile, RedmineProject, RedmineProjectContext, RedmineRelation,
+    RedmineSavedQuery, RedmineStatus,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1085,12 +1085,61 @@ pub async fn redmine_fetch_project_context(
     })
 }
 
+pub const MAX_BATCH_REQUESTS: usize = 20;
+
+pub fn clamp_batch_requests(max_requests: Option<usize>) -> usize {
+    max_requests.unwrap_or(MAX_BATCH_REQUESTS).clamp(1, MAX_BATCH_REQUESTS)
+}
+
 #[tauri::command]
 pub async fn redmine_list_issues(
     profile: RedmineProfile,
     query: RedmineIssueQuery,
 ) -> Result<RedmineIssueListResponse, String> {
     search_issues_internal(&profile, &query).await
+}
+
+#[tauri::command]
+pub async fn redmine_list_all_issues(
+    profile: RedmineProfile,
+    query: RedmineIssueQuery,
+    max_requests: Option<usize>,
+) -> Result<RedmineBatchFetchResult, String> {
+    let cap = clamp_batch_requests(max_requests);
+    let page_limit = 100usize;
+    let mut all_issues: Vec<RedmineIssueSummary> = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut total_count = 0usize;
+    let mut requests_made = 0usize;
+
+    for page in 0..cap {
+        let mut page_query = query.clone();
+        page_query.offset = page * page_limit;
+        page_query.limit = page_limit;
+
+        let res = search_issues_internal(&profile, &page_query).await?;
+        requests_made += 1;
+        total_count = res.total_count;
+        let received = res.issues.len();
+
+        for it in res.issues {
+            if seen_ids.insert(it.id) {
+                all_issues.push(it);
+            }
+        }
+
+        if received == 0 || all_issues.len() >= total_count || received < page_limit {
+            break;
+        }
+    }
+
+    let truncated = all_issues.len() < total_count;
+    Ok(RedmineBatchFetchResult {
+        issues: all_issues,
+        total_count,
+        requests_made,
+        truncated,
+    })
 }
 
 #[tauri::command]
@@ -1326,5 +1375,13 @@ mod tests {
         assert_eq!(projects.len(), 2);
         assert_eq!(projects[0].name, "Alpha");
         assert_eq!(projects[1].name, "Beta");
+    }
+
+    #[test]
+    fn test_clamp_batch_requests() {
+        assert_eq!(clamp_batch_requests(None), 20);
+        assert_eq!(clamp_batch_requests(Some(0)), 1);
+        assert_eq!(clamp_batch_requests(Some(12)), 12);
+        assert_eq!(clamp_batch_requests(Some(999)), 20);
     }
 }

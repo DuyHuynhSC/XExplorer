@@ -292,6 +292,7 @@ pub fn run() {
             redmine_client::redmine_fetch_metadata,
             redmine_client::redmine_fetch_project_context,
             redmine_client::redmine_list_issues,
+            redmine_client::redmine_list_all_issues,
             redmine_client::redmine_get_issue_detail,
             redmine_client::redmine_read_attachment_text,
             redmine_client::redmine_fetch_attachment_data_url,

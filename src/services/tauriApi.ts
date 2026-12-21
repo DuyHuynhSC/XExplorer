@@ -46,6 +46,7 @@ import type {
   RedmineAgentEvent,
   RedmineAgentRequest,
   RedmineAttachmentContent,
+  RedmineBatchFetchResult,
   RedmineFilterPreset,
   RedmineIssueDetail,
   RedmineIssueListResponse,
@@ -465,6 +466,17 @@ export const tauriApi = {
 
   redmineListIssues: (profile: RedmineProfile, query: RedmineIssueQuery) =>
     invoke<RedmineIssueListResponse>('redmine_list_issues', { profile, query }),
+
+  redmineListAllIssues: (
+    profile: RedmineProfile,
+    query: RedmineIssueQuery,
+    maxRequests?: number,
+  ) =>
+    invoke<RedmineBatchFetchResult>('redmine_list_all_issues', {
+      profile,
+      query,
+      maxRequests: maxRequests ?? 20,
+    }),
 
   redmineGetIssueDetail: (profile: RedmineProfile, issueId: number) =>
     invoke<RedmineIssueDetail>('redmine_get_issue_detail', { profile, issueId }),
