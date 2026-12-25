@@ -254,6 +254,13 @@ export interface ConfirmDialogOptions {
 
 export type DevKitTabId = 'env' | 'ports' | 'hosts' | 'utils';
 
+export type SystemSettingsTab =
+  | 'display_ai'
+  | 'windows'
+  | 'disk_analyzer'
+  | 'updater'
+  | 'uninstaller';
+
 export interface CleanupItem {
   path: string;
   name: string;

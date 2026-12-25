@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  DownloadCloud,
   Eye,
   EyeOff,
   Grid3x3,
@@ -7,6 +8,8 @@ import {
   Loader2,
   Minus,
   MousePointerClick,
+  PackageX,
+  PieChart,
   Plus,
   Power,
   RotateCcw,
@@ -18,12 +21,13 @@ import {
 } from 'lucide-react';
 import { isTauri, tauriApi } from '../../services/tauriApi';
 import { useExplorerStore } from '../../store/useExplorerStore';
-import type { WindowsIntegrationStatus } from '../../types/explorer';
+import type { SystemSettingsTab, WindowsIntegrationStatus } from '../../types/explorer';
 import { AiSettingsModal } from '../AI/AiSettingsModal';
+import { DiskAnalyzerModal } from '../DiskAnalyzer/DiskAnalyzerModal';
+import { AppUninstallerModal } from '../Uninstaller/AppUninstallerModal';
+import { SystemUpdaterModal } from '../Updater/SystemUpdaterModal';
 
 const HOTKEY_PRESETS = ['Ctrl+Alt+E', 'Alt+Space', 'Ctrl+Shift+E', 'Ctrl+Alt+X'];
-
-type SettingsTab = 'display_ai' | 'windows';
 
 export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
   embedded = false,
@@ -31,6 +35,8 @@ export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
   const {
     systemSettingsOpen,
     closeSystemSettings,
+    systemSettingsActiveTab: activeTab,
+    setSystemSettingsActiveTab: setActiveTab,
     pushToast,
     showHiddenFiles,
     toggleShowHiddenFiles,
@@ -41,7 +47,9 @@ export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
     resetFontScale,
   } = useExplorerStore();
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>('display_ai');
+  const [visitedTabs, setVisitedTabs] = useState<SystemSettingsTab[]>([
+    'display_ai',
+  ]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<WindowsIntegrationStatus | null>(null);
@@ -60,6 +68,12 @@ export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
       setLoading(false);
     }
   }, [pushToast]);
+
+  useEffect(() => {
+    setVisitedTabs((prev) =>
+      prev.includes(activeTab) ? prev : [...prev, activeTab],
+    );
+  }, [activeTab]);
 
   useEffect(() => {
     if (systemSettingsOpen) {
@@ -178,7 +192,7 @@ export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
                 Cài đặt XExplorer &amp; Hệ thống
               </h2>
               <p className="text-[11px] text-[var(--text-secondary)]">
-                Tùy chỉnh hiển thị, Local AI &amp; tích hợp hệ thống Windows
+                Hiển thị, AI, tích hợp Windows, Phân tích Ổ đĩa, Cập nhật &amp; Gỡ App
               </p>
             </div>
           </div>
@@ -195,11 +209,11 @@ export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex items-center gap-1 px-4 pt-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+        <div className="shrink-0 flex items-center gap-1 px-4 pt-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('display_ai')}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 cursor-pointer transition-colors ${
+            className={`shrink-0 flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 cursor-pointer transition-colors ${
               activeTab === 'display_ai'
                 ? 'border-[var(--accent)] text-[var(--accent)]'
                 : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -211,7 +225,7 @@ export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
           <button
             type="button"
             onClick={() => setActiveTab('windows')}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 cursor-pointer transition-colors ${
+            className={`shrink-0 flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 cursor-pointer transition-colors ${
               activeTab === 'windows'
                 ? 'border-[var(--accent)] text-[var(--accent)]'
                 : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -220,14 +234,51 @@ export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
             <Terminal className="w-3.5 h-3.5" />
             <span>Tích hợp Windows</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('disk_analyzer')}
+            className={`shrink-0 flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 cursor-pointer transition-colors ${
+              activeTab === 'disk_analyzer'
+                ? 'border-[var(--accent)] text-[var(--accent)]'
+                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <PieChart className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Phân tích Dung lượng</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('updater')}
+            className={`shrink-0 flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 cursor-pointer transition-colors ${
+              activeTab === 'updater'
+                ? 'border-[var(--accent)] text-[var(--accent)]'
+                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <DownloadCloud className="w-3.5 h-3.5 text-violet-400" />
+            <span>Cập nhật App</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('uninstaller')}
+            className={`shrink-0 flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 cursor-pointer transition-colors ${
+              activeTab === 'uninstaller'
+                ? 'border-[var(--accent)] text-[var(--accent)]'
+                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <PackageX className="w-3.5 h-3.5 text-rose-400" />
+            <span>Gỡ Cài đặt</span>
+          </button>
         </div>
 
         {/* Body */}
+        {(activeTab === 'display_ai' || activeTab === 'windows') && (
         <div
           className={
             embedded
               ? 'flex-1 min-h-0 overflow-y-auto p-6 text-xs'
-              : 'p-4 space-y-3 text-xs'
+              : 'p-4 space-y-3 text-xs overflow-y-auto max-h-[70vh]'
           }
         >
           <div className={embedded ? 'max-w-3xl mx-auto space-y-3' : 'space-y-3'}>
@@ -492,6 +543,43 @@ export const SystemSettingsModal: React.FC<{ embedded?: boolean }> = ({
           )}
           </div>
         </div>
+        )}
+
+        {visitedTabs.includes('disk_analyzer') && (
+          <div
+            className={
+              activeTab === 'disk_analyzer'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <DiskAnalyzerModal embedded />
+          </div>
+        )}
+
+        {visitedTabs.includes('updater') && (
+          <div
+            className={
+              activeTab === 'updater'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <SystemUpdaterModal embedded />
+          </div>
+        )}
+
+        {visitedTabs.includes('uninstaller') && (
+          <div
+            className={
+              activeTab === 'uninstaller'
+                ? 'flex-1 min-h-0 flex overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <AppUninstallerModal embedded />
+          </div>
+        )}
       </div>
     </div>
   );

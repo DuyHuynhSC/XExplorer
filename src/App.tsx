@@ -11,15 +11,12 @@ import { DevKitHub } from './components/DevKit/DevKitHub';
 import { RedmineAiHub } from './components/Redmine/RedmineAiHub';
 import { ProjectManagerView } from './components/ProjectManager/ProjectManagerView';
 import { FolderDiffModal } from './components/Diff/FolderDiffModal';
-import { DiskAnalyzerModal } from './components/DiskAnalyzer/DiskAnalyzerModal';
 import { FtpManagerModal } from './components/Ftp/FtpManagerModal';
 import { LayoutRenderer } from './components/Layout/LayoutRenderer';
 import { NavRail } from './components/NavRail/NavRail';
 import { PreviewPanel } from './components/Preview/PreviewPanel';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import { Toolbar } from './components/TitleBar/Toolbar';
-import { AppUninstallerModal } from './components/Uninstaller/AppUninstallerModal';
-import { SystemUpdaterModal } from './components/Updater/SystemUpdaterModal';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { isTauri, tauriApi } from './services/tauriApi';
 import { useExplorerStore } from './store/useExplorerStore';
@@ -163,42 +160,6 @@ export const App: React.FC = () => {
             }
           >
             <FtpManagerModal embedded />
-          </div>
-        )}
-
-        {visitedViews.includes('disk_analyzer') && (
-          <div
-            className={
-              activeView === 'disk_analyzer'
-                ? 'flex-1 min-h-0 flex overflow-hidden'
-                : 'hidden'
-            }
-          >
-            <DiskAnalyzerModal embedded />
-          </div>
-        )}
-
-        {visitedViews.includes('updater') && (
-          <div
-            className={
-              activeView === 'updater'
-                ? 'flex-1 min-h-0 flex overflow-hidden'
-                : 'hidden'
-            }
-          >
-            <SystemUpdaterModal embedded />
-          </div>
-        )}
-
-        {visitedViews.includes('uninstaller') && (
-          <div
-            className={
-              activeView === 'uninstaller'
-                ? 'flex-1 min-h-0 flex overflow-hidden'
-                : 'hidden'
-            }
-          >
-            <AppUninstallerModal embedded />
           </div>
         )}
 

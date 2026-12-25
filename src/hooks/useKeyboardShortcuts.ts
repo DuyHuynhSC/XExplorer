@@ -8,13 +8,10 @@ const VIEW_BY_DIGIT: Record<string, AppView> = {
   '1': 'explorer',
   '2': 'folder_diff',
   '3': 'ftp',
-  '4': 'disk_analyzer',
-  '5': 'updater',
-  '6': 'uninstaller',
-  '7': 'devkit',
-  '8': 'redmine',
-  '9': 'projects',
-  '0': 'settings',
+  '4': 'devkit',
+  '5': 'redmine',
+  '6': 'projects',
+  '7': 'settings',
 };
 
 function isTypingInInput(target: EventTarget | null): boolean {

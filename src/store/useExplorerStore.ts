@@ -19,6 +19,7 @@ import type {
   LayoutPreset,
   PaneNode,
   SplitDirection,
+  SystemSettingsTab,
   TabState,
   TagDefinition,
   ToastItem,
@@ -214,6 +215,7 @@ interface ExplorerStore {
   batchRenameOpen: boolean;
   batchRenamePaths: string[];
   systemSettingsOpen: boolean;
+  systemSettingsActiveTab: SystemSettingsTab;
   ftpManagerOpen: boolean;
   appUninstallerOpen: boolean;
   devKitOpen: boolean;
@@ -344,6 +346,8 @@ interface ExplorerStore {
   closeDevKit: () => void;
   setDevKitActiveTab: (tab: DevKitTabId) => void;
   openDevKitTab: (tab: DevKitTabId) => void;
+  setSystemSettingsActiveTab: (tab: SystemSettingsTab) => void;
+  openSystemSettingsTab: (tab: SystemSettingsTab) => void;
   openRedmine: () => void;
   closeRedmine: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -462,6 +466,7 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     batchRenameOpen: false,
     batchRenamePaths: [],
     systemSettingsOpen: false,
+    systemSettingsActiveTab: 'display_ai',
     ftpManagerOpen: false,
     appUninstallerOpen: false,
     devKitOpen: false,
@@ -1460,10 +1465,12 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
       set((s) => ({
         diskAnalyzerOpen: true,
         diskAnalyzerPath: path || s.diskAnalyzerPath,
-        activeView: 'disk_analyzer',
-        visitedViews: s.visitedViews.includes('disk_analyzer')
+        systemSettingsOpen: true,
+        systemSettingsActiveTab: 'disk_analyzer',
+        activeView: 'settings',
+        visitedViews: s.visitedViews.includes('settings')
           ? s.visitedViews
-          : [...s.visitedViews, 'disk_analyzer'],
+          : [...s.visitedViews, 'settings'],
       }));
     },
 
@@ -1477,10 +1484,12 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     openUpdater: () => {
       set((s) => ({
         updaterOpen: true,
-        activeView: 'updater',
-        visitedViews: s.visitedViews.includes('updater')
+        systemSettingsOpen: true,
+        systemSettingsActiveTab: 'updater',
+        activeView: 'settings',
+        visitedViews: s.visitedViews.includes('settings')
           ? s.visitedViews
-          : [...s.visitedViews, 'updater'],
+          : [...s.visitedViews, 'settings'],
       }));
     },
 
@@ -1702,10 +1711,12 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
     openAppUninstaller: () => {
       set((s) => ({
         appUninstallerOpen: true,
-        activeView: 'uninstaller',
-        visitedViews: s.visitedViews.includes('uninstaller')
+        systemSettingsOpen: true,
+        systemSettingsActiveTab: 'uninstaller',
+        activeView: 'settings',
+        visitedViews: s.visitedViews.includes('settings')
           ? s.visitedViews
-          : [...s.visitedViews, 'uninstaller'],
+          : [...s.visitedViews, 'settings'],
       }));
     },
 
@@ -1795,6 +1806,30 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
       current.resolve(accepted);
     },
 
+    setSystemSettingsActiveTab: (tab) => {
+      set(() => ({
+        systemSettingsActiveTab: tab,
+        ...(tab === 'disk_analyzer' ? { diskAnalyzerOpen: true } : {}),
+        ...(tab === 'updater' ? { updaterOpen: true } : {}),
+        ...(tab === 'uninstaller' ? { appUninstallerOpen: true } : {}),
+        ...(tab === 'windows' ? { systemSettingsOpen: true } : {}),
+      }));
+    },
+
+    openSystemSettingsTab: (tab) => {
+      set((s) => ({
+        systemSettingsOpen: true,
+        systemSettingsActiveTab: tab,
+        activeView: 'settings',
+        visitedViews: s.visitedViews.includes('settings')
+          ? s.visitedViews
+          : [...s.visitedViews, 'settings'],
+        ...(tab === 'disk_analyzer' ? { diskAnalyzerOpen: true } : {}),
+        ...(tab === 'updater' ? { updaterOpen: true } : {}),
+        ...(tab === 'uninstaller' ? { appUninstallerOpen: true } : {}),
+      }));
+    },
+
     setActiveView: (view) => {
       if (view === 'folder_diff') {
         const s = get();
@@ -1803,15 +1838,24 @@ export const useExplorerStore = create<ExplorerStore>()((set, get) => {
           return;
         }
       }
+      if (view === 'disk_analyzer') {
+        get().openDiskAnalyzer();
+        return;
+      }
+      if (view === 'updater') {
+        get().openUpdater();
+        return;
+      }
+      if (view === 'uninstaller') {
+        get().openAppUninstaller();
+        return;
+      }
       set((s) => ({
         activeView: view,
         visitedViews: s.visitedViews.includes(view)
           ? s.visitedViews
           : [...s.visitedViews, view],
         ...(view === 'ftp' ? { ftpManagerOpen: true } : {}),
-        ...(view === 'disk_analyzer' ? { diskAnalyzerOpen: true } : {}),
-        ...(view === 'updater' ? { updaterOpen: true } : {}),
-        ...(view === 'uninstaller' ? { appUninstallerOpen: true } : {}),
         ...(view === 'devkit' ? { devKitOpen: true } : {}),
         ...(view === 'redmine' ? { redmineOpen: true } : {}),
         ...(view === 'settings' ? { systemSettingsOpen: true } : {}),
